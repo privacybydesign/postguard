@@ -18,18 +18,6 @@ permissions:
   contents: read
 
 jobs:
-  # sonarqube:
-  #   name: SonarQube
-  #   runs-on: ubuntu-latest
-  #   continue-on-error: true
-  #   steps:
-  #     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-  #       with:
-  #         fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
-  #     - name: SonarQube Scan
-  #       uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
-  #       env:
-  #         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
   # The matrix keys on the crate directory rather than a `pg-` suffix, because
   # `cryptify` does not carry that prefix. This renames the check contexts from
   # `Test workspace (core)` to `Test workspace (pg-core)`; nothing required
