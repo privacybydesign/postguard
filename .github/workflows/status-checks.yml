@@ -35,12 +35,23 @@ jobs:
     permissions:
       contents: read
 
+  # SonarQube Cloud quality gate, analysed as privacybydesign_postguard. It
+  # judges new code only. Dependabot pull requests get no SONAR_TOKEN, and the
+  # shared workflow then passes without analysing.
+  sonarqube:
+    uses: privacybydesign/github-workflows/.github/workflows/sonarqube.yml@v1
+    permissions:
+      contents: read
+      pull-requests: read
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   # Single required check for the organization ruleset: job names inside this
   # workflow can change without touching the ruleset.
   passed:
     name: Status checks passed
     if: always()
-    needs: [dependency-review, workflow-lint]
+    needs: [dependency-review, workflow-lint, sonarqube]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
