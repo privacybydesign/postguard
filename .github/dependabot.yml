@@ -10,6 +10,13 @@
 # A routine bump there would silently move what HEAD is checked against.
 # postguard-e2e's check-reader-rows.mjs watches their currency instead. Each
 # list names the packages and the aliases they are installed under.
+#
+# Every entry sets its commit prefix. The `pr-title` check rejects a title that
+# is not a Conventional Commit, and a squash merge makes the title the commit
+# subject on main. Left to itself, Dependabot guesses the style from each
+# directory's history: it guessed `chore(deps):` for cargo, docker and actions,
+# and plain `Bump` for /pg-dotnet, whose PRs then failed the check.
+# pg-core/tests/dependabot_config.rs pins this too.
 version: 2
 updates:
   - package-ecosystem: github-actions # also bumps the shared workflows
@@ -19,6 +26,7 @@ updates:
       actions: { patterns: ["*"] }
       actions-security: { applies-to: security-updates, patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
 
   - package-ecosystem: docker # bumps tag AND @sha256 digest of FROM lines
     directories: ["/", "/cryptify"]
@@ -26,6 +34,7 @@ updates:
     groups:
       docker: { patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
 
   # The workspace, and pg-wasm, which the workspace excludes.
   - package-ecosystem: cargo
@@ -35,6 +44,7 @@ updates:
       cargo: { patterns: ["*"], update-types: [minor, patch] }
       cargo-security: { applies-to: security-updates, patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
 
   # The Rust half of the wire-compat gate's readers.
   - package-ecosystem: cargo
@@ -47,6 +57,7 @@ updates:
       pg-compat: { patterns: ["*"], update-types: [minor, patch] }
       pg-compat-security: { applies-to: security-updates, patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
 
   # The JavaScript half of the wire-compat gate's readers.
   - package-ecosystem: npm
@@ -60,6 +71,7 @@ updates:
       pg-compat-js: { patterns: ["*"], update-types: [minor, patch] }
       pg-compat-js-security: { applies-to: security-updates, patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
 
   # The .NET SDK. Its version is pg-core's and is not a dependency, so there
   # is nothing here for a bot to leave alone.
@@ -70,3 +82,4 @@ updates:
       nuget: { patterns: ["*"], update-types: [minor, patch] }
       nuget-security: { applies-to: security-updates, patterns: ["*"] }
     cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }

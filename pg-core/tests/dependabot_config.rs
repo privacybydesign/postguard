@@ -33,13 +33,14 @@ fn config_path() -> PathBuf {
     repo_root().join(".github/dependabot.yml")
 }
 
-/// One `updates:` entry: its ecosystem, the directories it covers and the
-/// dependency names it ignores.
+/// One `updates:` entry: its ecosystem, the directories it covers, the
+/// dependency names it ignores and its commit-message prefix.
 #[derive(Debug)]
 struct Entry {
     ecosystem: String,
     directories: Vec<String>,
     ignored: Vec<String>,
+    commit_prefix: Option<String>,
 }
 
 fn unquote(value: &str) -> String {
@@ -65,13 +66,24 @@ fn entries() -> Vec<Entry> {
                 ecosystem: unquote(ecosystem),
                 directories: Vec::new(),
                 ignored: Vec::new(),
+                commit_prefix: None,
             });
             continue;
         }
         let Some(entry) = entries.last_mut() else {
             continue;
         };
-        if let Some(rest) = trimmed.strip_prefix("directory:") {
+        // `commit-message: { prefix: "..." }` on one line, or `prefix:` on a
+        // line of its own under a block-style `commit-message:`. No other key
+        // in this file is spelled `prefix:` (`prefix-development:` is not).
+        let prefix_value = trimmed
+            .strip_prefix("commit-message:")
+            .and_then(|rest| rest.split_once("prefix:"))
+            .map(|(_, value)| value.trim().trim_end_matches('}'))
+            .or_else(|| trimmed.strip_prefix("prefix:"));
+        if let Some(value) = prefix_value {
+            entry.commit_prefix = Some(unquote(value));
+        } else if let Some(rest) = trimmed.strip_prefix("directory:") {
             entry.directories.push(unquote(rest));
         } else if let Some(rest) = trimmed.strip_prefix("directories:") {
             let list = rest.trim().trim_start_matches('[').trim_end_matches(']');
@@ -142,6 +154,29 @@ fn pg_compat_js_leaves_its_reader_pins_alone() {
             "the npm entry for /pg-compat-js in {} no longer ignores `{name}` -- without it a \
              routine bump can move the published readers the JavaScript half of the wire-compat \
              gate opens HEAD's bytes with",
+            config_path().display(),
+        );
+    }
+}
+
+/// The `pr-title` check rejects a title that is not a Conventional Commit, a
+/// Dependabot pull request's title is its commit message, and a squash merge
+/// makes that title the commit subject on main. Left to itself, Dependabot
+/// guesses the style from each directory's history: it guessed `chore(deps):`
+/// for cargo, docker and actions and plain `Bump` for `/pg-dotnet`, so every
+/// NuGet pull request arrived with `pr-title` red. An entry added later
+/// without the prefix would repeat that.
+#[test]
+fn every_entry_sets_the_conventional_commit_prefix() {
+    for entry in entries() {
+        assert_eq!(
+            entry.commit_prefix.as_deref(),
+            Some("chore(deps)"),
+            "the `{}` entry for {:?} in {} does not set `commit-message: {{ prefix: \"chore(deps)\" }}` \
+             -- without it Dependabot guesses the title style from history, and a `Bump ...` title \
+             fails the `pr-title` check",
+            entry.ecosystem,
+            entry.directories,
             config_path().display(),
         );
     }
