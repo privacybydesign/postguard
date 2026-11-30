@@ -1082,7 +1082,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "cryptify"
-version = "0.1.46"
+version = "0.1.47"
 dependencies = [
  "askama",
  "base64ct",
@@ -3147,7 +3147,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pg-cli"
-version = "0.3.18"
+version = "0.3.19"
 dependencies = [
  "anyhow",
  "clap",
@@ -3167,7 +3167,7 @@ dependencies = [
 
 [[package]]
 name = "pg-core"
-version = "0.6.13"
+version = "0.6.14"
 dependencies = [
  "aead",
  "aes-gcm",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "pg-ffi"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "futures 0.3.34",
  "ibe",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "pg-pkg"
-version = "0.6.13"
+version = "0.6.14"
 dependencies = [
  "actix-cors",
  "actix-governor",

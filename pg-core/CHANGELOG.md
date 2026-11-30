@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.13...pg-core-v0.6.14) - 2026-11-30
+
+### Other
+
+- *(deps)* set a conventional commit prefix on every Dependabot entry ([#501](https://github.com/privacybydesign/postguard/pull/501))
+
 ## [0.6.13](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.12...pg-core-v0.6.13) - 2026-11-18
 
 ### Other

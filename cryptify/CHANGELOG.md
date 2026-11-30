@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.47](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.46...cryptify-v0.1.47) - 2026-11-30
+
+### Other
+
+- *(cryptify)* describe how each deployment protects /metrics ([#510](https://github.com/privacybydesign/postguard/pull/510))
+- *(deps)* bump the docker group across 2 directories with 1 update ([#477](https://github.com/privacybydesign/postguard/pull/477))
+
 ## [0.1.46](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.45...cryptify-v0.1.46) - 2026-11-25
 
 ### Fixed
