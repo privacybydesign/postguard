@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.13...pg-pkg-v0.6.14) - 2026-11-30
+
+### Other
+
+- *(deps)* bump jsonwebtoken from 10.4.0 to 11.1.0 ([#471](https://github.com/privacybydesign/postguard/pull/471))
+- *(deps)* bump base64 from 0.22.1 to 0.23.0 ([#472](https://github.com/privacybydesign/postguard/pull/472))
+
 ## [0.6.13](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.12...pg-pkg-v0.6.13) - 2026-11-20
 
 ### Added
