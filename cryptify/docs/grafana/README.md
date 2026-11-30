@@ -37,9 +37,10 @@ Procolix network, so neither one is a Prometheus job pulling over HTTPS.
 - **prod** — the `storage.postguard.eu` deployment. Grafana Alloy runs on the
   Procolix host, installed from apt, and scrapes cryptify locally at
   `127.0.0.1:8002/metrics` every 60s as `job="cryptify"`, then `remote_write`s
-  to Scaleway Cockpit. Because the scrape is loopback, Alloy needs no bearer
-  token and no TLS. `env` is an Alloy `external_labels` entry, `prod`,
-  alongside `cluster = "procolix-prod"` and `host`.
+  to Scaleway Cockpit. The scrape is loopback, so it needs no TLS, but it does
+  send cryptify's metrics token as `bearer_token` (see below). `env` is an
+  Alloy `external_labels` entry, `prod`, alongside
+  `cluster = "procolix-prod"` and `host`.
 - **staging** — the `storage.staging.postguard.eu` deployment. cryptify runs
   in the Kapsule namespace `postguard-dev`, discovered by the
   `k8s.grafana.com/*` pod annotations. The `env` label is not attached on
@@ -47,12 +48,21 @@ Procolix network, so neither one is a Prometheus job pulling over HTTPS.
   [postguard-ops#70](https://github.com/privacybydesign/postguard-ops/issues/70).
   Do not treat staging as working in this dashboard until that lands.
 
-Set the same token as `metrics_token` in each deployment's `conf/config.toml`
-(or `ROCKET_METRICS_TOKEN` in its environment). With no token configured the
-endpoint answers unauthenticated and logs a warning at startup. This is the
-endpoint's own auth, owned separately by #372 — it is not part of either
-collection path above, since both scrape `/metrics` locally rather than
-presenting the token over the network.
+cryptify requires `Authorization: Bearer <token>` on `/metrics` when
+`metrics_token` is set (or `ROCKET_METRICS_TOKEN` in its environment). With no
+token configured, the endpoint answers anyone and logs a warning at startup.
+The two deployments close it differently (#372), both in
+`privacybydesign/postguard-ops`:
+
+- **prod** sets the token. `random_password.cryptify_metrics_token` in
+  `procolix/main.tf` writes the same value to cryptify's `ROCKET_METRICS_TOKEN`
+  and to Alloy's `bearer_token`, so nobody creates or copies a secret. Bumping
+  its `keepers.rotation` rotates both ends. nginx also answers `/metrics` with
+  404 on the public vhost.
+- **staging** sets no token, because the annotation-based scrape sends none
+  and would break. Instead, the public ingress answers `/metrics` with 404
+  (`cryptify_metrics_block` in `main.tf`). The scrape reaches the pod
+  directly, not through the ingress.
 
 One trap worth keeping in mind if credentials come up here: Cockpit push
 tokens are not Grafana service-account tokens. The former pushes data in, the
