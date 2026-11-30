@@ -2,8 +2,9 @@
 # updates) and wait 7 days after a release (cooldown) so compromised releases
 # are usually yanked before they reach us. Security updates are not delayed.
 #
-# The two `ignore` lists are load-bearing and pg-core/tests/dependabot_config.rs
-# pins them. pg-compat and pg-compat-js are the wire-compat gate's published
+# The two `ignore` lists on the wire-compat readers are load-bearing and
+# pg-core/tests/dependabot_config.rs pins them. The third, rand on the
+# workspace, is explained where it stands. pg-compat and pg-compat-js are the wire-compat gate's published
 # readers: `=`-exact, aliased pins on released pg-core, @e4a/pg-wasm and
 # @e4a/pg-js versions, moved deliberately under the one-pin-per-minor-line rule
 # (no_two_pinned_readers_share_a_minor_line in pg-compat/tests/support_window.rs).
@@ -37,9 +38,21 @@ updates:
     commit-message: { prefix: "chore(deps)" }
 
   # The workspace, and pg-wasm, which the workspace excludes.
+  #
+  # rand majors are held. pg-core hands the caller's RNG to ibs, pg-curve, ff,
+  # group and elliptic-curve, which all take rand_core 0.6 traits, and rand 0.8
+  # is the last rand on rand_core 0.6. So pg-core, and everything that passes
+  # it an RNG (pg-cli, pg-ffi, pg-pkg, pg-wasm), cannot move until that curve
+  # stack does (#469, #509 did not compile). The rule cannot be scoped to one
+  # Cargo.toml, so it holds cryptify's rand majors too; patches still come.
+  # pg-core/tests/dependabot_config.rs drops the hold's reason and the hold
+  # together: it fails once pg-core is off rand 0.8 and this is still here.
   - package-ecosystem: cargo
     directories: ["/", "/pg-wasm"]
     schedule: { interval: weekly, day: monday }
+    ignore:
+      - dependency-name: "rand"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo: { patterns: ["*"], update-types: [minor, patch] }
       cargo-security: { applies-to: security-updates, patterns: ["*"] }

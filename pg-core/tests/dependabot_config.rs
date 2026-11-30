@@ -159,6 +159,52 @@ fn pg_compat_js_leaves_its_reader_pins_alone() {
     }
 }
 
+/// rand majors are held on the workspace entry for as long as pg-core is on
+/// rand 0.8, and no longer. pg-core hands the caller's RNG to the curve crates
+/// (ibs, pg-curve, ff, group, elliptic-curve), which take rand_core 0.6 traits,
+/// so a rand major cannot compile until they move (#469, #509). Once pg-core is
+/// off 0.8 the hold only blocks updates that would now work, so this fails in
+/// that direction too, and the hold goes in the same change that ends its
+/// reason.
+#[test]
+fn rand_majors_are_held_exactly_while_pg_core_is_on_rand_0_8() {
+    let manifest_path = repo_root().join("pg-core/Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", manifest_path.display()));
+    let rand_lines: Vec<&str> = manifest
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("rand =") || line.starts_with("rand="))
+        .collect();
+    assert!(
+        !rand_lines.is_empty(),
+        "{} declares no `rand` dependency this test can read; if pg-core dropped rand, drop the \
+         hold in .github/dependabot.yml and this test with it",
+        manifest_path.display(),
+    );
+    let on_rand_0_8 = rand_lines.iter().any(|line| line.contains("\"0.8"));
+    let held = entry_for("cargo", "/").ignored.iter().any(|i| i == "rand");
+
+    assert_eq!(
+        held,
+        on_rand_0_8,
+        "pg-core is {}on rand 0.8 ({rand_lines:?}) but the cargo entry for / in {} {} rand: {}",
+        if on_rand_0_8 { "" } else { "no longer " },
+        config_path().display(),
+        if held {
+            "still ignores"
+        } else {
+            "does not ignore"
+        },
+        if on_rand_0_8 {
+            "without the hold Dependabot opens rand majors that cannot compile against the curve \
+             crates' rand_core 0.6"
+        } else {
+            "the reason for the hold is gone, so remove the `rand` ignore and let the updates in"
+        },
+    );
+}
+
 /// The `pr-title` check rejects a title that is not a Conventional Commit, a
 /// Dependabot pull request's title is its commit message, and a squash merge
 /// makes that title the commit subject on main. Left to itself, Dependabot
