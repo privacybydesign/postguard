@@ -52,7 +52,7 @@ rand = "0.8.5"
 # Reproducible-by-contract RNG for the wire-compat sample sealer. `StdRng` is
 # explicitly not guaranteed stable across rand releases; `ChaCha20Rng` is, and
 # it is already in the tree via rand's `std_rng`.
-rand_chacha = "0.3"
+rand_chacha = "0.9"
 futures = { version = "0.3", features = ["io-compat"] }
 futures-util = "0.3.25"
 
