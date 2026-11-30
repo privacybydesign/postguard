@@ -366,7 +366,11 @@ its own preflight test: `init_preflight_advertises_x_cryptify_source`,
 ## Metrics
 - `GET /metrics`: Prometheus text format. Gated by a Bearer token when
   `metrics_token` is set; with the key unset the endpoint is open and startup
-  logs a warning. Lock it down at the firewall either way.
+  logs a warning. Prod (Procolix) sets the token through postguard-ops and
+  Alloy sends it. Staging leaves it unset, because the k8s annotation scrape
+  sends no token, and refuses `/metrics` at its public ingress instead. Both
+  also keep the path off the public host. `docs/grafana/README.md` has the
+  details (postguard#372).
 - Channel label derived in priority: `X-Cryptify-Source`, then
   `Authorization: Bearer` / `X-Api-Key` (-> `api`), then `Origin` (-> `website` /
   `staging-website`), then `User-Agent` (-> `outlook` / `thunderbird`), then
@@ -475,8 +479,11 @@ audit, unauthenticated `/usage` enumeration, was fixed and merged in PR #183):
   no length to leak either.
 - **Secrets in git history**: none; `conf/config.toml` and `config.dev.toml` only
   ever had commented-out placeholders.
-- **`/metrics` unauthenticated**: known and by design, locked down at the
-  firewall.
+- **`/metrics` without a token on staging**: by design. The public ingress
+  answers the path with 404, and only the in-cluster scrape reaches the pod.
+  Prod requires the token (postguard#372). Before that fix, this line said
+  "locked down at the firewall", and prod's endpoint was in fact public: check
+  the deployment, not this file.
 - **`/staging/preview/<uuid>`**: 404s unless `staging_mode` is on; safe in prod.
 
 ## Test-runner quirk
