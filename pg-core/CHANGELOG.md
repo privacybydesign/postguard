@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.15](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.14...pg-core-v0.6.15) - 2026-12-01
+
+### Other
+
+- *(deps)* move pg-core to aes-gcm 0.11 and aead 0.6 ([#512](https://github.com/privacybydesign/postguard/pull/512))
+- *(deps)* bump qrcode to 0.15 and hold rand majors ([#511](https://github.com/privacybydesign/postguard/pull/511))
+
 ## [0.6.14](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.13...pg-core-v0.6.14) - 2026-11-30
 
 ### Other

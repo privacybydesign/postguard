@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.48](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.47...cryptify-v0.1.48) - 2026-12-01
+
+### Other
+
+- *(deps)* bump rusqlite from 0.39.0 to 0.41.1 ([#515](https://github.com/privacybydesign/postguard/pull/515))
+- *(cryptify)* say why staging's annotation scrape carries no token ([#517](https://github.com/privacybydesign/postguard/pull/517))
+
 ## [0.1.47](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.46...cryptify-v0.1.47) - 2026-11-30
 
 ### Other
