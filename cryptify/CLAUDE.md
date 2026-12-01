@@ -368,9 +368,10 @@ its own preflight test: `init_preflight_advertises_x_cryptify_source`,
   `metrics_token` is set; with the key unset the endpoint is open and startup
   logs a warning. Prod (Procolix) sets the token through postguard-ops and
   Alloy sends it. Staging leaves it unset, because the k8s annotation scrape
-  sends no token, and refuses `/metrics` at its public ingress instead. Both
-  also keep the path off the public host. `docs/grafana/README.md` has the
-  details (postguard#372).
+  cannot send a per-target token (the only one it could attach is Alloy's own
+  service-account token, which must stay off), and refuses `/metrics` at its
+  public ingress instead. Both also keep the path off the public host.
+  `docs/grafana/README.md` has the details (postguard#372).
 - Channel label derived in priority: `X-Cryptify-Source`, then
   `Authorization: Bearer` / `X-Api-Key` (-> `api`), then `Origin` (-> `website` /
   `staging-website`), then `User-Agent` (-> `outlook` / `thunderbird`), then

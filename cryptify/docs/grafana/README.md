@@ -59,10 +59,15 @@ The two deployments close it differently (#372), both in
   and to Alloy's `bearer_token`, so nobody creates or copies a secret. Bumping
   its `keepers.rotation` rotates both ends. nginx also answers `/metrics` with
   404 on the public vhost.
-- **staging** sets no token, because the annotation-based scrape sends none
-  and would break. Instead, the public ingress answers `/metrics` with 404
-  (`cryptify_metrics_block` in `main.tf`). The scrape reaches the pod
-  directly, not through the ingress.
+- **staging** sets no token. The cluster's Alloy finds cryptify through pod
+  annotations, and annotation discovery has no per-target secret to send. The
+  only token it could attach is Alloy's own service-account token, a cluster
+  credential that must not go to app pods, so the cluster keeps it off. A
+  cryptify token would therefore break the scrape. Instead, the public ingress
+  answers `/metrics` with 404 (`cryptify_metrics_block` in `main.tf`). The
+  scrape reaches the pod directly, not through the ingress. Scraping staging
+  with a token takes a PodMonitor whose `authorization` reads the token from a
+  Secret.
 
 One trap worth keeping in mind if credentials come up here: Cockpit push
 tokens are not Grafana service-account tokens. The former pushes data in, the
