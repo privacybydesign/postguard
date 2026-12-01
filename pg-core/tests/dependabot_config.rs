@@ -162,10 +162,12 @@ fn pg_compat_js_leaves_its_reader_pins_alone() {
 /// rand majors are held on the workspace entry for as long as pg-core is on
 /// rand 0.8, and no longer. pg-core hands the caller's RNG to the curve crates
 /// (ibs, pg-curve, ff, group, elliptic-curve), which take rand_core 0.6 traits,
-/// so a rand major cannot compile until they move (#469, #509). Once pg-core is
-/// off 0.8 the hold only blocks updates that would now work, so this fails in
-/// that direction too, and the hold goes in the same change that ends its
-/// reason.
+/// so a rand major cannot compile until they move (#469, #509). rand_chacha
+/// majors are held with them: the sample sealer seeds a `ChaCha20Rng` through
+/// rand 0.8's `SeedableRng`, and rand_chacha 0.3 is the last on rand_core 0.6
+/// (#516). Once pg-core is off 0.8 the holds only block updates that would now
+/// work, so this fails in that direction too, and the holds go in the same
+/// change that ends their reason.
 #[test]
 fn rand_majors_are_held_exactly_while_pg_core_is_on_rand_0_8() {
     let manifest_path = repo_root().join("pg-core/Cargo.toml");
@@ -183,26 +185,29 @@ fn rand_majors_are_held_exactly_while_pg_core_is_on_rand_0_8() {
         manifest_path.display(),
     );
     let on_rand_0_8 = rand_lines.iter().any(|line| line.contains("\"0.8"));
-    let held = entry_for("cargo", "/").ignored.iter().any(|i| i == "rand");
 
-    assert_eq!(
-        held,
-        on_rand_0_8,
-        "pg-core is {}on rand 0.8 ({rand_lines:?}) but the cargo entry for / in {} {} rand: {}",
-        if on_rand_0_8 { "" } else { "no longer " },
-        config_path().display(),
-        if held {
-            "still ignores"
-        } else {
-            "does not ignore"
-        },
-        if on_rand_0_8 {
-            "without the hold Dependabot opens rand majors that cannot compile against the curve \
-             crates' rand_core 0.6"
-        } else {
-            "the reason for the hold is gone, so remove the `rand` ignore and let the updates in"
-        },
-    );
+    for name in ["rand", "rand_chacha"] {
+        let held = entry_for("cargo", "/").ignored.iter().any(|i| i == name);
+        assert_eq!(
+            held,
+            on_rand_0_8,
+            "pg-core is {}on rand 0.8 ({rand_lines:?}) but the cargo entry for / in {} {} \
+             {name}: {}",
+            if on_rand_0_8 { "" } else { "no longer " },
+            config_path().display(),
+            if held {
+                "still ignores"
+            } else {
+                "does not ignore"
+            },
+            if on_rand_0_8 {
+                "without the hold Dependabot opens majors on a newer rand_core, which cannot \
+                 compile against the rand_core 0.6 that rand 0.8 and the curve crates use"
+            } else {
+                "the reason for the hold is gone, so remove the ignore and let the updates in"
+            },
+        );
+    }
 }
 
 /// The `pr-title` check rejects a title that is not a Conventional Commit, a
