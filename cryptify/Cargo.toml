@@ -18,7 +18,7 @@ chrono = { version = "0.4.45", features = ["unstable-locales"] }
 lettre = "0.11.22"
 # `kv` lets a log call carry fields, which `src/logging.rs` writes as logfmt.
 log = { version = "0.4.33", features = ["kv"] }
-rand = "0.8.8"
+rand = "0.10.1"
 reqwest = { version = "0.13.4", features = ["blocking", "json"] }
 rocket = { version = "0.5.1", features = ["json"] }
 rocket_cors = "0.6.0"
