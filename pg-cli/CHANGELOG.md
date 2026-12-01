@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.20](https://github.com/privacybydesign/postguard/compare/pg-cli-v0.3.19...pg-cli-v0.3.20) - 2026-12-01
+
+### Other
+
+- *(deps)* bump qrcode to 0.15 and hold rand majors ([#511](https://github.com/privacybydesign/postguard/pull/511))
+
 ## [0.3.19](https://github.com/privacybydesign/postguard/compare/pg-cli-v0.3.18...pg-cli-v0.3.19) - 2026-11-30
 
 ### Other

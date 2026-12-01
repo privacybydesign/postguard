@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.15](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.14...pg-pkg-v0.6.15) - 2026-12-01
+
+### Added
+
+- *(pg-pkg)* serve /metrics on its own port with --metrics-port ([#518](https://github.com/privacybydesign/postguard/pull/518))
+
 ## [0.6.14](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.13...pg-pkg-v0.6.14) - 2026-11-30
 
 ### Other
