@@ -12,6 +12,9 @@ pub struct Opts {
     pub subcmd: Subcommand,
 }
 
+// Parsed once at startup and moved straight out, so the size gap between the
+// variants costs nothing that boxing `ServerOpts` would save.
+#[allow(clippy::large_enum_variant)]
 #[derive(Parser, Debug)]
 pub enum Subcommand {
     Gen(GenOpts),
@@ -116,6 +119,16 @@ pub struct ServerOpts {
     /// PKG, and the server logs a warning at startup.
     #[clap(long, env = "PKG_METRICS_TOKEN", hide_env_values = true)]
     pub metrics_token: Option<String>,
+
+    /// Port to serve `GET /metrics` on, apart from the API. When set,
+    /// `/metrics` leaves `--port`, and this port serves it and nothing else,
+    /// so a deployment can scrape it inside its own network while its ingress
+    /// forwards only `--port`. When unset, `/metrics` stays on `--port`,
+    /// reachable wherever the API is, and only `--metrics-token` guards it.
+    /// `--metrics-token` applies on either port. An empty value is no port,
+    /// as an empty `--metrics-token` is no token.
+    #[clap(long, env = "PKG_METRICS_PORT")]
+    pub metrics_port: Option<String>,
 
     /// Disable per-IP rate limiting on the `/v2` API. Only set this when the
     /// PKG runs behind a trusted reverse proxy that performs its own

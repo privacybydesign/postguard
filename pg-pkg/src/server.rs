@@ -10,6 +10,7 @@ use actix_web::{
     web::{resource, scope, Data},
     App, HttpServer,
 };
+use futures_util::future::try_join;
 
 use crate::middleware::auth::{Auth, AuthType};
 use crate::middleware::metrics::collect_metrics;
@@ -123,6 +124,14 @@ pub(crate) fn build_cors(allowed_origins: &[String]) -> Cors {
     cors
 }
 
+/// `GET /metrics`, with the token it requires when one is configured.
+/// Registered on the API app when no `--metrics-port` is set, otherwise as the
+/// only route of the server on that port.
+fn metrics_service(cfg: &mut web::ServiceConfig, token: &handlers::MetricsToken) {
+    cfg.app_data(Data::new(token.clone()))
+        .service(resource("/metrics").route(web::get().to(handlers::metrics)));
+}
+
 #[actix_rt::main]
 pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
     let ServerOpts {
@@ -138,6 +147,7 @@ pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
         ibs_public_path,
         allowed_origins,
         metrics_token,
+        metrics_port,
         ratelimit_disabled,
         ratelimit_per_second,
         ratelimit_burst,
@@ -146,11 +156,35 @@ pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
         ratelimit_trust_forwarded_for,
     } = server_opts;
 
+    // Before anything logs: a record emitted ahead of the logger is dropped.
+    env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
+
+    let metrics_port = match metrics_port.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(value) => Some(value.parse::<u16>().map_err(|e| {
+            PKGError::Setup(format!("--metrics-port {value:?} is not a port: {e}"))
+        })?),
+    };
+    if let Some(metrics_port) = metrics_port {
+        if port.parse::<u16>().ok() == Some(metrics_port) {
+            return Err(PKGError::Setup(format!(
+                "--metrics-port {metrics_port} is the API port; give /metrics a port of its own, or leave --metrics-port unset to serve it on the API port"
+            )));
+        }
+    }
+
     let metrics_token = handlers::MetricsToken::new(metrics_token);
-    if metrics_token.0.is_none() {
-        log::warn!(
-            "PKG metrics: no token set, so /metrics is open to anyone who can reach this server. Set --metrics-token (or PKG_METRICS_TOKEN) to require a Bearer token."
-        );
+    match (metrics_port, metrics_token.0.is_some()) {
+        (None, false) => log::warn!(
+            "PKG metrics: no token set, so /metrics is open to anyone who can reach this server. Set --metrics-token (or PKG_METRICS_TOKEN) to require a Bearer token, or --metrics-port (PKG_METRICS_PORT) to move /metrics off the API port."
+        ),
+        (None, true) => log::info!("PKG metrics: /metrics on the API port, token required"),
+        (Some(metrics_port), false) => log::info!(
+            "PKG metrics: /metrics on port {metrics_port} only, without a token. Keep that port out of any ingress."
+        ),
+        (Some(metrics_port), true) => {
+            log::info!("PKG metrics: /metrics on port {metrics_port} only, token required")
+        }
     }
 
     let allow_any_origin = allowed_origins.iter().any(|o| o == "*");
@@ -165,8 +199,6 @@ pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
             allowed_origins
         );
     }
-
-    env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
 
     // Connect to the postguard-business database for API-key validation.
     // pg-pkg does NOT own this schema and does not run migrations — the
@@ -260,7 +292,10 @@ pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
     let sensitive_ratelimit =
         make_config(ratelimit_sensitive_per_second, ratelimit_sensitive_burst);
 
-    HttpServer::new(move || {
+    let metrics_on_api_port = metrics_port.is_none();
+    let metrics_server_token = metrics_token.clone();
+
+    let api = HttpServer::new(move || {
         let mut app = App::new()
             .wrap(
                 Logger::new(
@@ -382,15 +417,35 @@ pub async fn exec(server_opts: ServerOpts) -> Result<(), PKGError> {
             )
         });
 
-        app.app_data(Data::new(metrics_token.clone()))
-            .service(resource("/metrics").route(web::get().to(handlers::metrics)))
-            .service(resource("/health").route(web::get().to(handlers::health)))
+        if metrics_on_api_port {
+            app = app.configure(|cfg| metrics_service(cfg, &metrics_token));
+        }
+        app.service(resource("/health").route(web::get().to(handlers::health)))
             .service(v2)
     })
     .bind(format!("{host}:{port}"))?
-    .shutdown_timeout(1)
-    .run()
-    .await?;
+    .shutdown_timeout(1);
+
+    // Both are bound before either runs, so a taken metrics port fails startup
+    // instead of leaving the API up without its metrics.
+    let metrics = match metrics_port {
+        None => None,
+        Some(metrics_port) => Some(
+            HttpServer::new(move || {
+                App::new().configure(|cfg| metrics_service(cfg, &metrics_server_token))
+            })
+            .workers(1)
+            .bind(format!("{host}:{metrics_port}"))?
+            .shutdown_timeout(1),
+        ),
+    };
+
+    match metrics {
+        None => api.run().await?,
+        Some(metrics) => {
+            try_join(api.run(), metrics.run()).await?;
+        }
+    }
 
     Ok(())
 }
