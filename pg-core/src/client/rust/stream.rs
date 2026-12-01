@@ -9,8 +9,8 @@ use crate::identity::{EncryptionPolicy, Policy};
 use ibe::kem::cgw_kv::CGWKV;
 use ibs::gg::{Identity, Signature, Signer, Verifier, SIG_BYTES};
 
-use aead::stream::{DecryptorBE32, EncryptorBE32};
 use aead::KeyInit;
+use aead_stream::{DecryptorBE32, EncryptorBE32};
 use aes_gcm::Aes128Gcm;
 use alloc::vec::Vec;
 use futures::io::{AsyncRead, AsyncWrite};
@@ -281,7 +281,11 @@ where
         let aead = Aes128Gcm::new_from_slice(key)?;
 
         let Algorithm::Aes128Gcm(iv) = self.header.algo;
-        let nonce = &iv.0[..STREAM_NONCE_SIZE];
+        // aead-stream takes the nonce as a fixed-size array; IV_SIZE (12) covers
+        // STREAM_NONCE_SIZE (7), so the prefix is always there.
+        let nonce =
+            iv.0.first_chunk::<STREAM_NONCE_SIZE>()
+                .expect("IV_SIZE >= STREAM_NONCE_SIZE");
 
         let mut dec = DecryptorBE32::from_aead(aead, nonce.into());
 
@@ -437,8 +441,8 @@ mod tests {
     use crate::error::Error;
     use crate::test::TestSetup;
     use crate::{PREAMBLE_SIZE, SYMMETRIC_CRYPTO_DEFAULT_CHUNK, TAG_SIZE};
-    use aead::stream::{DecryptorBE32, EncryptorBE32};
     use aead::KeyInit;
+    use aead_stream::{DecryptorBE32, EncryptorBE32};
     use aes_gcm::Aes128Gcm;
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -810,7 +814,7 @@ mod tests {
 
         let Algorithm::Aes128Gcm(iv) = header.algo;
         let aead = Aes128Gcm::new_from_slice(&ss.0[..KEY_SIZE]).unwrap();
-        let nonce = &iv.0[..STREAM_NONCE_SIZE];
+        let nonce = iv.0.first_chunk::<STREAM_NONCE_SIZE>().unwrap();
 
         // The helper seals a message that fits in one segment, so the payload
         // is a single final segment.
