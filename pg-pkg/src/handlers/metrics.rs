@@ -8,11 +8,13 @@ use subtle::ConstantTimeEq;
 /// The bearer token `/metrics` requires, when the deployment configured one
 /// (`--metrics-token` / `PKG_METRICS_TOKEN`).
 ///
-/// `/metrics` is registered on the root app, outside the `/v2` scope, so
-/// neither the rate limiter nor the `Auth` middleware ever sees it, and the
-/// ingress forwards every path. Without a token here the exposition is public
-/// wherever the PKG is. `None` keeps it open, which `exec` warns about at
-/// startup: the same contract cryptify's `metrics_token` has.
+/// Without `--metrics-port`, `/metrics` is registered on the API's root app,
+/// outside the `/v2` scope, so neither the rate limiter nor the `Auth`
+/// middleware ever sees it, and the ingress forwards every path. Without a
+/// token there the exposition is public wherever the PKG is. `None` keeps it
+/// open, which `exec` warns about at startup: the same contract cryptify's
+/// `metrics_token` has. With `--metrics-port`, `/metrics` is served only on
+/// that port, which an ingress need not forward, and the token is optional.
 #[derive(Clone)]
 pub struct MetricsToken(pub Option<String>);
 
