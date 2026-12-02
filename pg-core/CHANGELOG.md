@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.16](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.15...pg-core-v0.6.16) - 2026-12-01
+
+### Other
+
+- *(deps)* hold rand_chacha majors with rand's ([#519](https://github.com/privacybydesign/postguard/pull/519))
+
 ## [0.6.15](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.14...pg-core-v0.6.15) - 2026-12-01
 
 ### Other

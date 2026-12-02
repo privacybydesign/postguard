@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.49](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.48...cryptify-v0.1.49) - 2026-12-01
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [0.1.48](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.47...cryptify-v0.1.48) - 2026-12-01
 
 ### Other

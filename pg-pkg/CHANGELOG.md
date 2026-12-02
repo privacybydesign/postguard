@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.16](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.15...pg-pkg-v0.6.16) - 2026-12-01
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [0.6.15](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.14...pg-pkg-v0.6.15) - 2026-12-01
 
 ### Added
