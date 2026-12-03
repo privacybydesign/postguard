@@ -181,7 +181,7 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
         Ok(Self {
             version: prefix.version,
             header: prefix.header,
-            pub_id: prefix.pub_id,
+            claimed_sender: prefix.claimed_sender,
             r: Uint8Array::from(prefix.payload),
             verifier: prefix.verifier,
             vk: vk.clone(),
@@ -226,8 +226,8 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
             let sealed_pub_pol: Policy =
                 crate::bincode_compat::deserialize(trailing).map_err(Into::<Error>::into)?;
 
-            if sealed_pub_pol != self.pub_id {
-                return Err(Error::IncorrectSignature);
+            if sealed_pub_pol != self.claimed_sender {
+                return Err(Error::SenderMismatch);
             }
         }
 
@@ -245,7 +245,7 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
 
         let res = Uint8Array::from(msg.message.as_slice());
 
-        let private = if self.pub_id == msg.sig.pol {
+        let private = if self.claimed_sender == msg.sig.pol {
             None
         } else {
             Some(msg.sig.pol)
@@ -254,7 +254,7 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
         Ok((
             res,
             VerificationResult {
-                public: self.pub_id,
+                public: self.claimed_sender,
                 private,
             },
         ))

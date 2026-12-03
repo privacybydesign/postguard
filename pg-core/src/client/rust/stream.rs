@@ -257,7 +257,7 @@ where
         Ok(Unsealer {
             version: opened.version,
             header: opened.header,
-            pub_id: opened.pub_id,
+            claimed_sender: opened.claimed_sender,
             config: UnsealerStreamConfig {
                 segment_size,
                 aad: opened.aad.to_vec(),
@@ -302,7 +302,7 @@ where
 
         fn extract_policy(
             buf: &mut Vec<u8>,
-            pub_id: &Policy,
+            claimed_sender: &Policy,
         ) -> Result<Option<(Policy, Identity)>, Error> {
             if buf.len() < POL_SIZE_SIZE {
                 return Err(Error::FormatViolation(alloc::string::String::from(
@@ -333,8 +333,8 @@ where
                 let sealed_pub_pol: Policy =
                     crate::bincode_compat::deserialize(&pol_bytes[read..])?;
 
-                if &sealed_pub_pol != pub_id {
-                    return Err(Error::IncorrectSignature);
+                if &sealed_pub_pol != claimed_sender {
+                    return Err(Error::SenderMismatch);
                 }
             }
 
@@ -383,7 +383,7 @@ where
                 dec.decrypt_next_in_place(&self.config.aad, &mut buf)?;
 
                 if counter == 0 {
-                    pol_id = extract_policy(&mut buf, &self.pub_id)?;
+                    pol_id = extract_policy(&mut buf, &self.claimed_sender)?;
                 }
 
                 let m = verify_segment(
@@ -405,7 +405,7 @@ where
                 dec.decrypt_last_in_place(&self.config.aad, &mut buf)?;
 
                 if counter == 0 {
-                    pol_id = extract_policy(&mut buf, &self.pub_id)?;
+                    pol_id = extract_policy(&mut buf, &self.claimed_sender)?;
                 }
 
                 let m = verify_segment(
@@ -426,14 +426,14 @@ where
         w.close().await?;
 
         let private_id = pol_id.unwrap().0;
-        let private = if self.pub_id == private_id {
+        let private = if self.claimed_sender == private_id {
             None
         } else {
             Some(private_id)
         };
 
         Ok(VerificationResult {
-            public: self.pub_id,
+            public: self.claimed_sender,
             private,
         })
     }
@@ -868,7 +868,8 @@ mod tests {
     /// Replacing the header signature with one made by another signing key over
     /// the same header bytes must be rejected: the copy of the public signing
     /// policy inside the AEAD-protected policy region no longer matches the one
-    /// the block claims.
+    /// the block claims, which is reported as a sender mismatch rather than as
+    /// a bad signature.
     #[test]
     fn test_stream_unseal_rejects_swapped_header_signature() {
         let mut rng = rand::thread_rng();
@@ -885,15 +886,15 @@ mod tests {
                 .await
                 .expect("the swapped header signature still verifies — that is the attack");
             assert_eq!(
-                unsealer.pub_id, setup.policies[4],
+                unsealer.claimed_sender, setup.policies[4],
                 "the container now claims the attacker as public sender"
             );
         });
 
         match try_unseal(&setup, &swapped) {
-            Err(Error::IncorrectSignature) => {}
+            Err(Error::SenderMismatch) => {}
             other => panic!(
-                "expected IncorrectSignature, got {:?}",
+                "expected SenderMismatch, got {:?}",
                 other.map(|(m, vr)| (m.len(), vr))
             ),
         }
@@ -1170,7 +1171,7 @@ mod tests {
 
             let unsealer = parse(&setup, &swapped)
                 .expect("the swapped header signature still verifies — that is the attack");
-            assert_eq!(unsealer.pub_id, setup.policies[4]);
+            assert_eq!(unsealer.claimed_sender, setup.policies[4]);
 
             match open_partial(&setup, &swapped) {
                 (Err(Error::Symmetric), written) => assert!(written.is_empty()),

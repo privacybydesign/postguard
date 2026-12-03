@@ -25,6 +25,10 @@ becomes wrong and that test goes red.
 Only changes to the binding layer itself are listed here — everything else is in
 `pg-core`'s changelog. Over the package's whole history these are all of them:
 
+- **0.7.0** — `public_identity()` on `Unsealer` and `StreamUnsealer` is renamed
+  `claimed_sender()`, and `ISealOptions` drops `skipEncryption` and makes
+  `policy` required
+  ([#525](https://github.com/privacybydesign/postguard/issues/525))
 - **0.6.5** — the pre-decrypt sender identity is claimed, not verified
   ([#376](https://github.com/encryption4all/postguard/pull/376))
 - **0.6.2** — omit the default module path in the `web` `wasm-bindgen` glue

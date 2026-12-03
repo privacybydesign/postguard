@@ -236,7 +236,7 @@ pub(crate) struct OpenPrefix<'a> {
     pub header: Header,
 
     /// The sender claimed by the header-signature block.
-    pub pub_id: Policy,
+    pub claimed_sender: Policy,
 
     /// The bytes the AEAD authenticates: empty in format 2, everything before the payload in
     /// format 3. In streaming mode, every segment authenticates these.
@@ -287,7 +287,7 @@ pub(crate) fn open_prefix<'a>(b: &'a [u8], vk: &VerifyingKey) -> Result<OpenPref
     Ok(OpenPrefix {
         version: preamble.version(),
         header,
-        pub_id: h_sig_ext.pol,
+        claimed_sender: h_sig_ext.pol,
         aad,
         verifier,
         payload,

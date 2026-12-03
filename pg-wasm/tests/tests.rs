@@ -79,8 +79,7 @@ mod mem {
         let setup = TestSetup::new(&mut rng);
 
         let options = SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         };
@@ -132,8 +131,7 @@ mod mem {
         // Seal inputs (Web).
         let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
         let options = SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         };
@@ -273,8 +271,7 @@ mod stream {
         let setup = TestSetup::new(&mut rng);
 
         let options = SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         };
@@ -343,8 +340,7 @@ mod stream {
         // Seal inputs (Web).
         let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
         let options = SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: None,
         };
@@ -456,64 +452,6 @@ mod stream {
             test_rust_to_web(*l as usize).await;
         }
     }
-
-    async fn test_web_to_rust_skip_enc(len: usize) {
-        use pg_core::client::rust::stream::UnsealerStreamConfig as UC;
-
-        let mut rng = rand::thread_rng();
-        let setup = TestSetup::new(&mut rng);
-
-        // Seal inputs (Web).
-        let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
-        let options = SealOptions {
-            skip_encryption: Some(true),
-            policy: None,
-            pub_sign_key: setup.signing_keys[0].clone(),
-            priv_sign_key: None,
-        };
-
-        let js_options = serde_wasm_bindgen::to_value(&options).unwrap();
-
-        // Unseal inputs (Rust).
-        let usk = &setup.usks[5];
-        let vk = setup.ibs_pk;
-
-        let plain = rand_vec(len);
-        let js_plain = Uint8Array::from(&plain[..]);
-
-        let sealer_input = new_readable_stream_from_array(vec![js_plain.into()].into_boxed_slice());
-        let sealer_output = new_recording_writable_stream();
-
-        js_stream_seal(
-            mpk.clone(),
-            js_options.into(),
-            sealer_input,
-            sealer_output.stream(),
-        )
-        .await
-        .unwrap();
-
-        let unsealer_input: Vec<u8> = sealer_output
-            .written()
-            .iter()
-            .flat_map(|chunk| chunk.dyn_ref::<Uint8Array>().unwrap().to_vec())
-            .collect();
-
-        let mut tmp = Cursor::new(&unsealer_input);
-        let unsealer = Unsealer::<_, UC>::new(&mut tmp, &vk).await.unwrap();
-
-        let mut plain2 = Vec::new();
-        unsealer.unseal("Default", usk, &mut plain2).await.unwrap();
-
-        assert_eq!(&plain, &plain2);
-    }
-
-    #[wasm_bindgen_test]
-    async fn test_seal_unseal_web_to_rust_skip_enc() {
-        for l in LENGTHS {
-            test_web_to_rust_skip_enc(*l as usize).await;
-        }
-    }
 }
 
 /// `h_sig_ext` — the header signature together with the sender's public signing
@@ -521,13 +459,20 @@ mod stream {
 /// replace it with a signature over the same header bytes made with a signing
 /// key the PKG hands to whoever authenticates. What stops the swap is the copy
 /// of the public signing policy the sealer writes inside the AEAD. These tests
-/// drive that check through the web reader.
+/// drive that check through the exported readers, which is where a JS caller
+/// meets `claimed_sender()`, and through pg-core's web readers, which report
+/// the check that refused as `Error::SenderMismatch`.
 mod swapped_header_signature {
     use super::*;
 
     use pg_core::artifacts::SigningKeyExt;
+    use pg_core::client::web::stream::StreamUnsealerConfig as WebStreamUC;
+    use pg_core::client::web::UnsealerMemoryConfig as WebUC;
     use pg_core::consts::{PREAMBLE_SIZE, PRELUDE_SIZE, SIG_SIZE_SIZE, VERSION_SIZE};
+    use pg_core::error::Error;
     use pg_core::ibs::gg::Signer;
+    use pg_core::identity::Policy;
+    use wasm_streams::{ReadableStream, WritableStream};
 
     /// Splits a sealed container into the header bytes, the header signature
     /// block and everything after it.
@@ -578,10 +523,17 @@ mod swapped_header_signature {
         out
     }
 
+    /// The message of the JS `Error` an export rejected with.
+    fn js_error_message(err: &JsValue) -> String {
+        err.dyn_ref::<js_sys::Error>()
+            .expect("the exports reject with a JS Error")
+            .message()
+            .into()
+    }
+
     fn seal_options(setup: &TestSetup) -> SealOptions {
         SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         }
@@ -609,10 +561,25 @@ mod swapped_header_signature {
             .await
             .expect("the swapped header signature still verifies — that is the attack");
 
-        assert!(
-            unsealer.unseal("Bob".to_string(), usk).await.is_err(),
-            "a swapped header signature must not unseal"
+        let claimed: Policy = serde_wasm_bindgen::from_value(unsealer.claimed_sender().unwrap())
+            .expect("claimed_sender() returns a policy");
+        assert_eq!(
+            claimed, setup.policies[4],
+            "the container now claims the attacker as public sender"
         );
+
+        let err = unsealer
+            .unseal("Bob".to_string(), usk)
+            .await
+            .expect_err("a swapped header signature must not unseal");
+        assert_eq!(js_error_message(&err), Error::SenderMismatch.to_string());
+
+        let web = Unsealer::<_, WebUC>::new(&Uint8Array::from(&swapped[..]), &setup.ibs_pk)
+            .expect("the swapped header signature still verifies — that is the attack");
+        match web.unseal("Bob", &setup.usks[2]).await {
+            Err(Error::SenderMismatch) => {}
+            other => panic!("expected SenderMismatch, got {other:?}"),
+        }
     }
 
     #[wasm_bindgen_test]
@@ -650,13 +617,38 @@ mod swapped_header_signature {
             .await
             .expect("the swapped header signature still verifies — that is the attack");
 
-        assert!(
-            unsealer
-                .unseal("Bob".to_string(), usk, unsealer_output.stream())
-                .await
-                .is_err(),
-            "a swapped header signature must not unseal"
+        let claimed: Policy = serde_wasm_bindgen::from_value(unsealer.claimed_sender().unwrap())
+            .expect("claimed_sender() returns a policy");
+        assert_eq!(
+            claimed, setup.policies[4],
+            "the container now claims the attacker as public sender"
         );
+
+        let err = unsealer
+            .unseal("Bob".to_string(), usk, unsealer_output.stream())
+            .await
+            .expect_err("a swapped header signature must not unseal");
+        assert_eq!(js_error_message(&err), Error::SenderMismatch.to_string());
+
+        let web_input = ReadableStream::from_raw(new_readable_stream_from_array(
+            vec![Uint8Array::from(&swapped[..]).dyn_into().unwrap()].into_boxed_slice(),
+        ))
+        .into_stream();
+        let web_output = new_recording_writable_stream();
+        let mut web = Unsealer::<_, WebStreamUC>::new(web_input, &setup.ibs_pk)
+            .await
+            .expect("the swapped header signature still verifies — that is the attack");
+        match web
+            .unseal(
+                "Bob",
+                &setup.usks[2],
+                WritableStream::from_raw(web_output.stream()).into_sink(),
+            )
+            .await
+        {
+            Err(Error::SenderMismatch) => {}
+            other => panic!("expected SenderMismatch, got {other:?}"),
+        }
     }
 }
 
@@ -996,8 +988,7 @@ mod format_3 {
 
         // The exported sealer has no opt-in and still writes format 2.
         let js_options = serde_wasm_bindgen::to_value(&SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         })
@@ -1264,8 +1255,7 @@ mod format_3 {
 
         // The exported streaming sealer has no opt-in and still writes format 2.
         let js_options = serde_wasm_bindgen::to_value(&SealOptions {
-            skip_encryption: None,
-            policy: Some(setup.policy.clone()),
+            policy: setup.policy.clone(),
             pub_sign_key: setup.signing_keys[0].clone(),
             priv_sign_key: Some(setup.signing_keys[1].clone()),
         })
