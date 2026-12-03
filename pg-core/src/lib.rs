@@ -150,11 +150,16 @@
 //!
 //! ### Wire format
 //!
-//! The wire format consists of the following segments, followed by their length in bytes:
+//! The wire format consists of the following segments, followed by their length in bytes. The
+//! version sits at bytes 4..6 in every format, and readers dispatch on it. Sealers write format
+//! 2 unless asked for format 3 (see [`consts::VERSION_3`]):
 //!
 //! ```text
-//!                  PREAMBLE (10)
-//! = PRELUDE (4) || VERSION (2) || HEADER LEN (4)
+//!                  PREAMBLE, FORMAT 2 (10)
+//! = PRELUDE (4) || VERSION = 2 (2) || HEADER LEN (4)
+//!
+//!                  PREAMBLE, FORMAT 3 (12)
+//! = PRELUDE (4) || VERSION = 3 (2) || SUITE (2) || HEADER LEN (4)
 //!
 //!                  HEADER (*)
 //! = HEADER (*) || HEADER SIG LEN (4) || HEADER SIG (*)
@@ -162,6 +167,12 @@
 //!                  PAYLOAD  (*)
 //! = DEM.Enc(M (*) || STREAM SIG (*) || STREAM SIG LEN (4))
 //! ```
+//!
+//! In format 2 the header signature covers the header alone and the DEM authenticates no
+//! associated data. In format 3 every element is authenticated over all bytes before it on the
+//! wire: the header signature over preamble ‖ header, the DEM's associated data over preamble ‖
+//! header ‖ header-signature block, and the message signature over all of that followed by the
+//! message. Format 3 is implemented for in-memory containers; streaming containers are format 2.
 
 // The crate links std, but its code imports String, Vec and BTreeMap through
 // `alloc::` paths and uses alloc's `vec!` and `format!`. std re-exports the

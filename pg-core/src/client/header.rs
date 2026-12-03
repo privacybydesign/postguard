@@ -99,6 +99,66 @@ impl Algorithm {
     }
 }
 
+/// The ciphersuite registry: which algorithms a format-3 container runs, as named by the `u16`
+/// after the version in its preamble.
+///
+/// The version says how to parse the bytes and the suite says which algorithms to run on them,
+/// so a later algorithm change is a new suite inside the same format rather than a new format.
+/// `0` is reserved and never valid, so a zero-filled or truncated buffer fails loudly instead of
+/// resolving to a real suite. pg-core allocates the numbers.
+///
+/// Format 2 has no suite field. It runs the algorithms of suite `1`, but nothing on its wire says
+/// so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Suite {
+    /// `1`: CGWKV multi-recipient KEM, GG-IBS signatures and AES-128-GCM.
+    CgwKvGgIbsAes128Gcm,
+}
+
+impl Suite {
+    /// The identifier this suite is written as.
+    pub(crate) const fn id(self) -> u16 {
+        match self {
+            Self::CgwKvGgIbsAes128Gcm => 1,
+        }
+    }
+
+    /// Looks up the suite a preamble names.
+    pub(crate) fn from_id(id: u16) -> Result<Self, Error> {
+        match id {
+            1 => Ok(Self::CgwKvGgIbsAes128Gcm),
+            _ => Err(Error::SuiteNotSupported(id)),
+        }
+    }
+
+    /// The suite that runs `algo`.
+    fn of(algo: &Algorithm) -> Self {
+        match algo {
+            Algorithm::Aes128Gcm(_) => Self::CgwKvGgIbsAes128Gcm,
+        }
+    }
+
+    /// The nonce this suite's AEAD takes, as the header carries it.
+    fn nonce(algo: &Algorithm) -> Vec<u8> {
+        match algo {
+            Algorithm::Aes128Gcm(iv) => iv.0.to_vec(),
+        }
+    }
+
+    /// Rebuilds the [`Algorithm`] a format-3 header leaves implicit, checking the nonce against
+    /// the length this suite requires.
+    fn algorithm(self, nonce: &[u8]) -> Result<Algorithm, Error> {
+        match self {
+            Self::CgwKvGgIbsAes128Gcm => {
+                let iv = <[u8; IV_SIZE]>::try_from(nonce)
+                    .map_err(|_e| Error::FormatViolation(String::from("nonce")))?;
+
+                Ok(Algorithm::Aes128Gcm(Iv(iv)))
+            }
+        }
+    }
+}
+
 /// A header contains header data for _all_ recipients.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Header {
@@ -111,6 +171,33 @@ pub struct Header {
     /// The encryption mode.
     #[serde(default)]
     pub mode: Mode,
+
+    /// Header extensions by identifier. Format 3 only, so always empty on a format-2 container.
+    ///
+    /// An identifier with [`EXTENSION_CRITICAL`] set is critical: a reader that does not know it
+    /// refuses the container, and one that does not know a non-critical identifier ignores it.
+    /// No identifier is allocated yet, so every critical extension is unknown.
+    ///
+    /// The field is skipped by this type's serde layout, which is the format-2 header on the
+    /// wire. Format-2 readers know nothing about criticality and would ignore a critical marker,
+    /// so extensions are never written there: sealing format 2 with any set is an error.
+    #[serde(skip)]
+    pub extensions: BTreeMap<u16, Vec<u8>>,
+}
+
+/// A format-3 header as it goes on the wire.
+///
+/// The format-2 layout is [`Header`]'s own serde shape. This one keeps its field order, carries
+/// the nonce as a length-prefixed byte string in place of [`Algorithm`], whose discriminant would
+/// restate what the suite in the preamble already says, and appends the extension map. bincode
+/// writes both a `Vec<u8>` and a map with a length prefix, so a reader skips an extension it does
+/// not know without a new serializer.
+#[derive(Serialize, Deserialize)]
+struct Header3 {
+    recipients: BTreeMap<String, RecipientHeader>,
+    nonce: Vec<u8>,
+    mode: Mode,
+    extensions: BTreeMap<u16, Vec<u8>>,
 }
 
 /// Contains header data specific to _one_ recipient.
@@ -187,6 +274,7 @@ impl Header {
                 recipients: recipient_info,
                 algo: Algorithm::new_aes128_gcm(rng),
                 mode: Mode::default(),
+                extensions: BTreeMap::new(),
             },
             ss,
         ))
@@ -202,6 +290,47 @@ impl Header {
     pub fn with_algo(mut self, algo: Algorithm) -> Self {
         self.algo = algo;
         self
+    }
+
+    /// Serializes the header in the format-3 layout, with the suite that runs its algorithm.
+    pub(crate) fn to_bytes_3(&self) -> Result<(Suite, Vec<u8>), Error> {
+        let wire = Header3 {
+            recipients: self.recipients.clone(),
+            nonce: Suite::nonce(&self.algo),
+            mode: self.mode,
+            extensions: self.extensions.clone(),
+        };
+
+        Ok((
+            Suite::of(&self.algo),
+            crate::bincode_compat::serialize(&wire)?,
+        ))
+    }
+
+    /// Parses a header in the format-3 layout, written under `suite`.
+    ///
+    /// Refuses a nonce of the wrong length for the suite and a critical extension this version
+    /// does not know.
+    pub(crate) fn from_bytes_3(b: &[u8], suite: Suite) -> Result<Self, Error> {
+        let wire: Header3 = crate::bincode_compat::deserialize(b)?;
+        let algo = suite.algorithm(&wire.nonce)?;
+
+        // No extension identifier is allocated yet, so a critical one is unknown by definition.
+        // An allocated critical identifier gets handled here before this check lets it through.
+        if let Some(id) = wire
+            .extensions
+            .keys()
+            .find(|id| **id & EXTENSION_CRITICAL != 0)
+        {
+            return Err(Error::UnknownCriticalExtension(*id));
+        }
+
+        Ok(Header {
+            recipients: wire.recipients,
+            algo,
+            mode: wire.mode,
+            extensions: wire.extensions,
+        })
     }
 }
 
@@ -305,5 +434,94 @@ mod tests {
         // Make sure we derive the same keys.
         assert_eq!(&ss1, &ss2);
         assert_eq!(&ss1, &ss3);
+    }
+
+    #[test]
+    fn test_suite_registry() {
+        assert_eq!(Suite::from_id(1).unwrap(), Suite::CgwKvGgIbsAes128Gcm);
+        assert_eq!(Suite::CgwKvGgIbsAes128Gcm.id(), 1);
+
+        // 0 is reserved and never valid; the rest is unallocated.
+        for id in [0, 2, EXTENSION_CRITICAL, u16::MAX] {
+            match Suite::from_id(id) {
+                Err(Error::SuiteNotSupported(found)) => assert_eq!(found, id),
+                other => panic!("suite {id}: expected SuiteNotSupported, got {other:?}"),
+            }
+        }
+    }
+
+    /// `extensions` is skipped by `Header`'s serde shape, so a format-2 header is exactly the
+    /// three fields it always was, whatever the map holds. Sealing format 2 with a non-empty map
+    /// is refused before it gets here.
+    #[test]
+    fn test_format_2_layout_is_unchanged() {
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let (mut header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
+
+        let expected =
+            crate::bincode_compat::serialize(&(&header.recipients, &header.algo, &header.mode))
+                .unwrap();
+        assert_eq!(crate::bincode_compat::serialize(&header).unwrap(), expected);
+
+        header.extensions.insert(0x0001, b"ext".to_vec());
+        assert_eq!(crate::bincode_compat::serialize(&header).unwrap(), expected);
+
+        let decoded: Header = crate::bincode_compat::deserialize(&expected).unwrap();
+        assert!(decoded.extensions.is_empty());
+    }
+
+    /// Format 3: recipients, the nonce as a length-prefixed byte string, mode, extensions.
+    #[test]
+    fn test_format_3_layout_round_trips() {
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let (mut header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
+        header.extensions.insert(0x0001, b"ext".to_vec());
+
+        let (suite, bytes) = header.to_bytes_3().unwrap();
+        assert_eq!(suite, Suite::CgwKvGgIbsAes128Gcm);
+
+        let Algorithm::Aes128Gcm(iv) = header.algo;
+        let expected = crate::bincode_compat::serialize(&(
+            &header.recipients,
+            &iv.0.to_vec(),
+            &header.mode,
+            &header.extensions,
+        ))
+        .unwrap();
+        assert_eq!(bytes, expected);
+
+        let decoded = Header::from_bytes_3(&bytes, suite).unwrap();
+        assert_eq!(decoded.recipients.len(), header.recipients.len());
+        assert_eq!(decoded.algo, header.algo);
+        assert_eq!(decoded.mode, header.mode);
+        assert_eq!(decoded.extensions, header.extensions);
+    }
+
+    /// The header is decoded after its signature verifies, but anyone the PKG issues a signing
+    /// key to can sign one. A garbage length prefix on either new field has to come back as a
+    /// decode error rather than an allocation the size of the prefix.
+    #[test]
+    fn test_format_3_layout_rejects_garbage_length_prefixes() {
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let (header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
+        let (suite, bytes) = header.to_bytes_3().unwrap();
+
+        let nonce_at = crate::bincode_compat::serialize(&header.recipients)
+            .unwrap()
+            .len();
+        let extensions_at = bytes.len() - 8;
+
+        for at in [nonce_at, extensions_at] {
+            let mut garbage = bytes.clone();
+            garbage[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+
+            assert!(matches!(
+                Header::from_bytes_3(&garbage, suite),
+                Err(Error::BincodeDecode(_))
+            ));
+        }
     }
 }

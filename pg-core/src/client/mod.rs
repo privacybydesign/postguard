@@ -5,6 +5,7 @@
 //! - Decrypting, verifying, unpacking metadata (*unsealing*).
 
 mod header;
+mod memory;
 
 pub use header::{Algorithm, Header, Mode, RecipientHeader};
 
@@ -16,7 +17,6 @@ pub mod web;
 
 use crate::artifacts::VerifyingKey;
 use crate::identity::Policy;
-use crate::util::*;
 use crate::{artifacts::SigningKeyExt, consts::*};
 use header::SignatureExt;
 use ibs::gg::Verifier;

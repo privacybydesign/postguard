@@ -32,7 +32,6 @@ use crate::error::Error;
 use crate::identity::{EncryptionPolicy, Policy};
 
 use ibe::kem::cgw_kv::CGWKV;
-use ibs::gg::Signer;
 
 use js_sys::Error as JsError;
 use js_sys::Uint8Array;
@@ -47,12 +46,14 @@ use alloc::vec::Vec;
 pub struct SealerMemoryConfig {
     key: [u8; KEY_SIZE],
     nonce: [u8; IV_SIZE],
+    version: u16,
 }
 
 /// In-memory configuration for an [`Unsealer`].
 #[derive(Debug)]
 pub struct UnsealerMemoryConfig {
     message_len: usize,
+    aad: Vec<u8>,
 }
 
 impl SealerConfig for SealerMemoryConfig {}
@@ -73,6 +74,10 @@ impl super::sealed::UnsealerConfig for UnsealerMemoryConfig {}
 /// key themselves. Read it as a check against the wire, not as sender
 /// authentication. Binding the policy under something only the sender controls
 /// is a design change, not this check.
+///
+/// That describes format 2. In format 3 the header signature block is AEAD
+/// associated data and is covered by the message signature, so the copy adds
+/// nothing there; it stays so that both formats share one plaintext layout.
 #[derive(Debug, Serialize, Deserialize)]
 struct MessageAndSignature {
     message: Vec<u8>,
@@ -113,35 +118,55 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
             header,
             pub_sign_key: crate::client::canonical_signing_key(pub_sign_key),
             priv_sign_key: None,
-            config: SealerMemoryConfig { key, nonce },
+            config: SealerMemoryConfig {
+                key,
+                nonce,
+                version: VERSION_2,
+            },
         })
+    }
+
+    /// Choose the container format to write: [`VERSION_2`], the default, or [`VERSION_3`].
+    ///
+    /// Format 3 authenticates the preamble and the header-signature block as well (see
+    /// [`VERSION_3`]). Only readers from the release that introduced it open it, so opt in only
+    /// when every recipient's reader is that recent.
+    ///
+    /// Errors on a version this sealer cannot write.
+    pub fn with_version(mut self, version: u16) -> Result<Self, Error> {
+        self.config.version = memory::writable_version(version)?;
+        Ok(self)
+    }
+
+    /// Adds a format-3 header extension. Test-only.
+    ///
+    /// No extension identifier is allocated yet, so there is nothing a caller could write
+    /// legitimately, and a public writer would let callers claim identifiers pg-core has yet to
+    /// allocate. It exists so readers can be tested against extensions a real sealer wrote.
+    #[cfg(feature = "test")]
+    #[doc(hidden)]
+    pub fn with_extension(mut self, id: u16, data: Vec<u8>) -> Self {
+        self.header.extensions.insert(id, data);
+        self
     }
 
     /// Seals the entire payload.
     pub async fn seal(mut self, message: &Uint8Array) -> Result<Uint8Array, Error> {
-        let mut out = Vec::with_capacity(message.byte_length() as usize + 1024);
-
-        out.extend_from_slice(&PRELUDE);
-        out.extend_from_slice(&VERSION_2.to_be_bytes());
         self.header = self.header.with_mode(Mode::InMemory {
             size: message.byte_length(),
         });
 
-        let header_buf = crate::bincode_compat::serialize(&self.header)?;
-        out.extend_from_slice(&(header_buf.len() as u32).to_be_bytes());
-        out.extend_from_slice(&header_buf);
-
-        let signer = Signer::new().chain(header_buf);
-        let h_sig = signer.clone().sign(&self.pub_sign_key.key.0, self.rng);
-
-        let h_sig_ext = SignatureExt {
-            sig: h_sig,
-            pol: self.pub_sign_key.policy.clone(),
-        };
-
-        let h_sig_ext_bytes = crate::bincode_compat::serialize(&h_sig_ext)?;
-        out.extend_from_slice(&(h_sig_ext_bytes.len() as u32).to_be_bytes());
-        out.extend_from_slice(&h_sig_ext_bytes);
+        let memory::SealPrefix {
+            mut out,
+            aad_len,
+            signer,
+        } = memory::seal_prefix(
+            self.config.version,
+            &self.header,
+            &self.pub_sign_key,
+            self.rng,
+            message.byte_length() as usize + 1024,
+        )?;
 
         let m = message.to_vec();
         let pub_pol = self.pub_sign_key.policy.clone();
@@ -161,7 +186,7 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
         let ciphertext = encrypt(
             &key,
             &self.config.nonce,
-            &Uint8Array::new_with_length(0),
+            &Uint8Array::from(&out[..aad_len]),
             &Uint8Array::from(input.as_slice()),
         )
         .await?;
@@ -174,39 +199,23 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
 
 impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
     /// Create a new [`Unsealer`].
+    ///
+    /// Opens format 2 and format 3, dispatching on the version in the preamble.
     pub fn new(input: &Uint8Array, vk: &VerifyingKey) -> Result<Self, Error> {
         let b = input.to_vec();
-        let (preamble_bytes, b) = try_split_at(&b, PREAMBLE_SIZE, "preamble")?;
-        let (version, header_len) = preamble_checked(preamble_bytes)?;
-
-        let (header_bytes, b) = try_split_at(b, header_len, "header")?;
-        let (h_sig_len_bytes, b) = try_split_at(b, SIG_SIZE_SIZE, "header signature length")?;
-        let h_sig_len = u32::from_be_bytes(h_sig_len_bytes.try_into()?);
-        let (h_sig_bytes, ct) = try_split_at(b, h_sig_len as usize, "header signature")?;
-
-        let h_sig_ext: SignatureExt = crate::bincode_compat::deserialize(h_sig_bytes)?;
-        let id = h_sig_ext.pol.derive_ibs()?;
-
-        let verifier = Verifier::default().chain(&header_bytes);
-
-        if !verifier.clone().verify(&vk.0, &h_sig_ext.sig, &id) {
-            return Err(Error::IncorrectSignature.into());
-        }
-
-        let header: Header = crate::bincode_compat::deserialize(header_bytes)?;
-        let message_len = match header.mode {
-            Mode::InMemory { size } => size as usize,
-            _ => return Err(Error::ModeNotSupported(header.mode).into()),
-        };
+        let prefix = memory::open_prefix(&b, vk)?;
 
         Ok(Self {
-            version,
-            header,
-            pub_id: h_sig_ext.pol,
-            r: Uint8Array::from(ct),
-            verifier,
+            version: prefix.version,
+            header: prefix.header,
+            pub_id: prefix.pub_id,
+            r: Uint8Array::from(prefix.ct),
+            verifier: prefix.verifier,
             vk: vk.clone(),
-            config: UnsealerMemoryConfig { message_len },
+            config: UnsealerMemoryConfig {
+                message_len: prefix.message_len,
+                aad: prefix.aad.to_vec(),
+            },
         })
     }
 
@@ -227,9 +236,8 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
 
         let Algorithm::Aes128Gcm(iv) = self.header.algo;
 
-        let plain = decrypt(&key, &iv.0, &Uint8Array::new_with_length(0), &self.r)
-            .await?
-            .to_vec();
+        let aad = Uint8Array::from(self.config.aad.as_slice());
+        let plain = decrypt(&key, &iv.0, &aad, &self.r).await?.to_vec();
 
         let (msg, read): (MessageAndSignaturePrefix, usize) =
             crate::bincode_compat::deserialize_with_len(&plain).map_err(Into::<Error>::into)?;
