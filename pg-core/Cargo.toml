@@ -80,10 +80,13 @@ harness = false
 required-features = ["test", "rust", "stream"]
 
 # Seals the deterministic sample set consumed by the wire-compat gate (#260).
+# `test` for `Sealer::with_extension`, which writes the format-3 extension
+# cases (#341) and exists only under that feature. Required rather than
+# optional, so a run without it fails instead of sealing a set without them.
 [[example]]
 name = "seal-samples"
 path = "examples/seal-samples/main.rs"
-required-features = ["rust", "stream"]
+required-features = ["rust", "stream", "test"]
 
 [package.metadata.docs.rs]
 all-features = true

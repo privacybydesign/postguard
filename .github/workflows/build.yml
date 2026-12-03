@@ -269,12 +269,14 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update --component clippy,rustfmt
           rustup default stable
 
+      # `test` for the format-3 extension cases (#341): their writer,
+      # `Sealer::with_extension`, exists only under that feature.
       - name: Seal the sample set with HEAD
         id: seal
         if: steps.gate.outputs.run == 'true'
         shell: bash
         run: |
-          cargo run --locked -p pg-core --features stream --example seal-samples \
+          cargo run --locked -p pg-core --features stream,test --example seal-samples \
             -- "$RUNNER_TEMP/wire-compat-artifacts"
 
       # Hand-off to wire-compat-js (#261). Uploaded before the reader runs so a

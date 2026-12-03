@@ -8,6 +8,11 @@ A red run means a wire change is not additive: containers produced after it
 ships would be unreadable by the SDK versions external consumers are already
 pinned to.
 
+The set also holds format-3 containers, which every published reader predates
+([#341]). Each reader must refuse those with a version error, in its child
+process, and must not die on them. `pg-compat/README.md` ("Opening and
+refusing") has the rule; `src/expectation.mjs` is this package's copy of it.
+
 The Rust half is [`pg-compat`](../pg-compat), which does the same with published
 `pg-core` releases and documents the artifact layout the two halves share.
 
@@ -15,7 +20,7 @@ The Rust half is [`pg-compat`](../pg-compat), which does the same with published
 
 ```sh
 # 1. seal the sample set with HEAD (the Rust half's sealer)
-cargo run -p pg-core --features stream --example seal-samples -- target/wire-compat/artifacts
+cargo run -p pg-core --features stream,test --example seal-samples -- target/wire-compat/artifacts
 
 # 2. open it with every published JS reader in the support window
 npm --prefix pg-compat-js ci
@@ -40,21 +45,29 @@ node pg-compat-js/bin/pg-compat-case.mjs \
   "$PWD/target/wire-compat/artifacts" '@e4a/pg-wasm@0.6.13' mem
 ```
 
+The gate is three tests in `test/wire-compat.test.mjs`: that the support window
+covers every case, that the readers open the cases in the format they speak,
+and that they refuse the cases in a format they predate. A refusal passes only
+when the reader threw `wrong version, expected: 2, found: 3` for every
+recipient and the child exited 0 saying so. A child that died, a reader that
+opened the case, and one that threw anything else are each failures, reported
+as what they are (`refusalFailures` in `src/failures.mjs`).
+
 `npm test` runs three things besides the gate itself: the reporting logic
 (`test/failures.test.mjs`), the refusals that stop a set this reader does not
 understand from passing quietly (`test/manifest.test.mjs`), and a self-test that
 hands the readers a damaged copy of the set and requires a failure naming the
 case (`test/gate-teeth.test.mjs`). The last one is what catches a harness that
 has stopped reading. The gate asserting that good bytes open is an assertion a
-broken harness also satisfies.
+broken harness also satisfies, and so is one asserting that bad bytes do not.
 
 ## The readers
 
-| reader | opens | notes |
-| --- | --- | --- |
-| `@e4a/pg-wasm` 0.6.13 | every case | both unsealers, so the only reader that covers memory mode |
-| `@e4a/pg-js` 2.6.0 | the `stream*` cases | through `PostGuard#open`, the path consumers use |
-| `@e4a/pg-js` 1.11.0 | the `stream*` cases | same, one major back |
+| reader | opens | refuses | notes |
+| --- | --- | --- | --- |
+| `@e4a/pg-wasm` 0.6.13 | every format-2 case | every format-3 case | both unsealers, so the only reader that covers memory mode |
+| `@e4a/pg-js` 2.6.0 | the format-2 `stream*` cases | the format-3 stream cases | through `PostGuard#open`, the path consumers use |
+| `@e4a/pg-js` 1.11.0 | the format-2 `stream*` cases | the format-3 stream cases | same, one major back |
 
 Two things about that table are worth knowing before reading a green run.
 
@@ -73,9 +86,9 @@ declares it and the gate then requires the private policy to be *absent* for
 that reader. A 1.x that suddenly reported one would be a mismatch, not a quiet
 pass.
 
-Nothing else is excluded. Every case must be opened by at least one reader and
-every reader must open at least one case, or the gate fails: a check that reads
-nothing is worse than no check.
+Nothing else is excluded. Every case must be read by at least one reader, and
+every reader must have at least one case to open and one to refuse, or the gate
+fails: a check that reads nothing is worse than no check.
 
 ## Adding a version to the support window
 
@@ -98,9 +111,11 @@ Steps 2 and 3 name the package and version twice, so the entry's `package` and
 either place is a red run rather than a gate that runs one package or version
 and labels it another.
 
-Set `wireVersion` on the entry when the reader speaks a container version other
-than `VERSION_V3`. Unlike the Rust half, which reads the constant out of the
-published crate, nothing on the JS side exports it, so it is declared here.
+Set `wireVersion` on the entry when the reader speaks a container format other
+than format 2 (`VERSION_V3` in the published crates). Unlike the Rust half,
+which reads the constant out of the published crate, nothing on the JS side
+exports it, so it is declared here. A reader that speaks two formats, as the
+first release that opens format 3 will, needs it widened to a list.
 
 ## Why there is a PKG stub
 
@@ -118,3 +133,4 @@ The alternative, stubbing the unsealer instead, would test the stub.
 [#247]: https://github.com/privacybydesign/postguard/issues/247
 [#251]: https://github.com/privacybydesign/postguard/issues/251
 [#261]: https://github.com/privacybydesign/postguard/issues/261
+[#341]: https://github.com/privacybydesign/postguard/issues/341

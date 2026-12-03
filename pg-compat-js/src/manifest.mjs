@@ -8,12 +8,16 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 /** Manifest layout this reader understands. A newer set is an error, not a skip. */
-export const SUPPORTED_SCHEMA_VERSION = 1;
+export const SUPPORTED_SCHEMA_VERSION = 2;
 
 /** Environment variable naming the directory holding the sample set. */
 export const ARTIFACTS_ENV = 'PG_COMPAT_ARTIFACTS';
 
-/** The container version the readers in the support window speak (`VERSION_V3`). */
+/**
+ * The container format the readers in the support window speak (`VERSION_2`,
+ * spelled `VERSION_V3` in the published crates). A case in any other format is
+ * one they must refuse with a version error.
+ */
 export const WIRE_VERSION = 2;
 
 /**
@@ -55,7 +59,7 @@ export async function readManifest(dir) {
   } catch (e) {
     throw new Error(
       `read ${path}: ${e.message}\nSeal the sample set first:\n  cargo run -p pg-core ` +
-        `--features stream --example seal-samples -- ${dir}\nor point ${ARTIFACTS_ENV} at an ` +
+        `--features stream,test --example seal-samples -- ${dir}\nor point ${ARTIFACTS_ENV} at an ` +
         'existing set.',
       { cause: e },
     );
@@ -79,6 +83,11 @@ export async function readManifest(dir) {
   for (const kase of manifest.cases) {
     if (!Array.isArray(kase.recipients) || kase.recipients.length === 0) {
       throw new Error(`case ${kase.name} lists no recipients; it would pass without being opened`);
+    }
+    // Which format a case is in decides whether a reader must open it or
+    // refuse it, so a case that does not say is not one to guess about.
+    if (!Number.isInteger(kase.wireVersion)) {
+      throw new Error(`case ${kase.name} declares no wireVersion, so no reader knows what to do with it`);
     }
   }
 

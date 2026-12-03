@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { artifactsDir, readManifest } from '../src/manifest.mjs';
-import { runCase } from '../src/run-case.mjs';
+import { REFUSED_CLEANLY } from '../src/expectation.mjs';
+import { artifactsDir, findCase, readManifest } from '../src/manifest.mjs';
+import { runCase, runRefusalCase } from '../src/run-case.mjs';
 
 const WASM_READER = '@e4a/pg-wasm@0.6.13';
 
@@ -84,19 +85,77 @@ test('a case file the set does not have names the file, not Node', async () => {
   );
 });
 
-test('a bumped wire version is reported once, before any ciphertext is opened', async () => {
+/** Set the `wireVersion` the manifest claims for one case. */
+async function relabel(dir, name, wireVersion) {
+  const path = join(dir, 'manifest.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  findCase(manifest, name).wireVersion = wireVersion;
+  await writeFile(path, JSON.stringify(manifest));
+}
+
+test('a case the reader opens where it must refuse is reported', async () => {
+  // A format-2 container the manifest calls format 3 is the reachable version
+  // of a published reader letting a newer format through: the reader opens it,
+  // which is right for the bytes and wrong for what the gate was told.
+  await withDamagedSet(
+    (dir) => relabel(dir, 'mem', 3),
+    async (dir) => {
+      const failures = runRefusalCase(dir, WASM_READER, findCase(await readManifest(dir), 'mem'));
+      assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
+      assert.ok(
+        failures.every((f) => f.includes('opened, where it must be refused')),
+        JSON.stringify(failures),
+      );
+    },
+  );
+});
+
+test('a newer format refused with another error is reported', async () => {
+  // A format-3 container whose prelude is broken is refused too, with the
+  // not-PostGuard error, which is a reader stopping for a reason the format did
+  // not give it.
   await withDamagedSet(
     async (dir) => {
-      const path = join(dir, 'manifest.json');
-      const manifest = JSON.parse(await readFile(path, 'utf8'));
-      manifest.wireVersion += 1;
-      await writeFile(path, JSON.stringify(manifest));
+      const path = join(dir, 'format3-stream.bin');
+      const bytes = await readFile(path);
+      bytes[0] ^= 0xff;
+      await writeFile(path, bytes);
     },
-    (dir) => {
-      const failures = runCase(dir, WASM_READER, 'mem');
-      assert.deepEqual(failures, [
-        `${WASM_READER}: sample set claims wire version 3, this reader speaks 2`,
-      ]);
+    async (dir) => {
+      const kase = findCase(await readManifest(dir), 'format3-stream');
+      for (const reader of [WASM_READER, '@e4a/pg-js@2.6.0']) {
+        const failures = runRefusalCase(dir, reader, kase);
+        assert.equal(failures.length, 2, `${reader}, one per recipient: ${JSON.stringify(failures)}`);
+        assert.ok(
+          failures.every(
+            (f) =>
+              f.includes('does not start with the expected prelude') &&
+              f.includes('wrong version, expected: 2, found: 3'),
+          ),
+          JSON.stringify(failures),
+        );
+        assert.ok(
+          failures.every((f) => !f.includes(REFUSED_CLEANLY)),
+          JSON.stringify(failures),
+        );
+      }
+    },
+  );
+});
+
+test('a version error about another version is reported', async () => {
+  // The bytes say format 3; a manifest that says 4 must not be satisfied by a
+  // reader that found 3.
+  await withDamagedSet(
+    (dir) => relabel(dir, 'format3-mem', 4),
+    async (dir) => {
+      const kase = findCase(await readManifest(dir), 'format3-mem');
+      const failures = runRefusalCase(dir, WASM_READER, kase);
+      assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
+      assert.ok(
+        failures.every((f) => f.includes('found: 3') && f.includes('found: 4')),
+        JSON.stringify(failures),
+      );
     },
   );
 });

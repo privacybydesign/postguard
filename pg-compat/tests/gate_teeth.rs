@@ -9,11 +9,19 @@
 //! It is the counterpart of `pg-compat-js/test/gate-teeth.test.mjs`, and it
 //! guards the newer of the two assertions: the JS half has compared the
 //! recovered sender policy since #261, the Rust half only since #355.
+//!
+//! The refusal half (#341) gets the same treatment: a format-3 case must be
+//! refused with *the* version error, so a case the reader opens, and one it
+//! refuses with another error, each have to come back as a failure. The third
+//! outcome, a reader that dies, cannot be provoked from bytes the sealer did not
+//! sign, so `src/lib.rs`'s unit tests pin it with a child that aborts.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pg_compat::{artifacts_dir, read_manifest, readers, run_case};
+use pg_compat::{
+    artifacts_dir, read_manifest, readers, run_case, run_refusal_case, Case, REFUSED_CLEANLY,
+};
 
 /// The per-case child. Cargo builds it before this test runs.
 const CASE_RUNNER: &str = env!("CARGO_BIN_EXE_pg-compat-case");
@@ -166,6 +174,126 @@ fn a_manifest_promising_the_wrong_private_sender_value_is_reported() {
                 failures
                     .iter()
                     .all(|f| f.contains("private signing policy is")),
+                "{failures:?}",
+            );
+        },
+    );
+}
+
+/// The case named `name` in the (possibly damaged) set at `dir`.
+fn case(dir: &Path, name: &str) -> Case {
+    read_manifest(dir)
+        .cases
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("the sample set has no case named {name}"))
+}
+
+/// Set the `wireVersion` the manifest claims for one case.
+fn relabel(dir: &Path, name: &str, wire_version: u16) {
+    edit_manifest(dir, |manifest| {
+        let case = manifest["cases"]
+            .as_array_mut()
+            .expect("the manifest has no case list")
+            .iter_mut()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("the manifest has no case named {name}"));
+        case["wireVersion"] = serde_json::Value::from(wire_version);
+    });
+}
+
+/// A published reader that opens a case it was meant to refuse is a failure.
+/// A format-2 container the manifest calls format 3 is the reachable version of
+/// that: the reader opens it, which is right for the bytes and wrong for what
+/// the gate was told, and the gate has to notice the difference.
+#[test]
+fn a_case_the_reader_opens_where_it_must_refuse_is_reported() {
+    let version = newest_reader();
+
+    with_damaged_set(
+        "opened-not-refused",
+        |dir| relabel(dir, "mem", 3),
+        |dir| {
+            let failures = run_refusal_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                &case(dir, "mem"),
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures
+                    .iter()
+                    .all(|f| f.contains("opened, where it must be refused")),
+                "{failures:?}",
+            );
+        },
+    );
+}
+
+/// The version error, not any error. A format-3 container whose prelude is
+/// broken is refused too, with `NotPostGuard`, which is a reader stopping for a
+/// reason the format did not give it.
+#[test]
+fn a_newer_format_refused_with_another_error_is_reported() {
+    let version = newest_reader();
+
+    with_damaged_set(
+        "refused-with-another-error",
+        |dir| {
+            let path = dir.join("format3-mem.bin");
+            let mut bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            bytes[0] ^= 0xff;
+            fs::write(&path, bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        },
+        |dir| {
+            let failures = run_refusal_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                &case(dir, "format3-mem"),
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures.iter().all(|f| f.contains("with NotPostGuard")
+                    && f.contains("IncorrectVersion { expected: 2, found: 3 }")),
+                "{failures:?}",
+            );
+            assert!(
+                failures.iter().all(|f| !f.contains(REFUSED_CLEANLY)),
+                "{failures:?}"
+            );
+        },
+    );
+}
+
+/// A version error has to be about the right versions. The bytes say format 3;
+/// a manifest that says 4 must not be satisfied by a reader that found 3.
+#[test]
+fn a_version_error_about_another_version_is_reported() {
+    let version = newest_reader();
+
+    with_damaged_set(
+        "version-error-about-another-version",
+        |dir| relabel(dir, "format3-stream", 4),
+        |dir| {
+            let failures = run_refusal_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                &case(dir, "format3-stream"),
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures
+                    .iter()
+                    .all(|f| f.contains("found: 3") && f.contains("found: 4")),
                 "{failures:?}",
             );
         },

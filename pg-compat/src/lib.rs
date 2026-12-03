@@ -15,6 +15,11 @@
 //! always return an error: it can read a garbage length prefix, attempt a
 //! multi-gigabyte allocation and abort. In-process that takes every remaining
 //! case with it, and an abort is not a panic so `catch_unwind` cannot hold it.
+//!
+//! The set also holds containers in a format the published readers predate
+//! (format 3, #341). Those must be *refused*, with a version error, and the
+//! child process is what lets the gate tell that apart from a reader that died
+//! on the bytes: see [`Expectation`] and [`refusal_failures`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +33,13 @@ pub mod support_window;
 /// Manifest schema this reader understands. A newer set is an error, not a
 /// skip: silently reading nothing is the one failure mode a gate must not
 /// have.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 2;
+
+/// What the child prints, once per recipient, when a reader refused a case the
+/// way [`Expectation`] required. A refusal is a failure to open, so exit status
+/// 0 on its own would also be what a child that never tried looks like; the
+/// parent requires this line for every recipient as well.
+pub const REFUSED_CLEANLY: &str = "refused cleanly";
 
 /// Environment variable naming the directory holding the sample set.
 pub const ARTIFACTS_ENV: &str = "PG_COMPAT_ARTIFACTS";
@@ -39,8 +50,6 @@ pub const ARTIFACTS_ENV: &str = "PG_COMPAT_ARTIFACTS";
 pub struct Manifest {
     /// Layout version of the set (see [`SUPPORTED_SCHEMA_VERSION`]).
     pub schema_version: u32,
-    /// Wire version the containers claim to be.
-    pub wire_version: u16,
     /// File holding the PKG parameters with the verifying key.
     pub verifying_key: String,
     /// The policies every container in the set was signed under.
@@ -75,14 +84,132 @@ pub struct Case {
     pub name: String,
     /// `"memory"` or `"stream"`.
     pub mode: String,
+    /// The container format the bytes claim at the version field.
+    pub wire_version: u16,
     /// File holding the sealed bytes.
     pub ciphertext: String,
     /// File holding the bytes a reader must recover.
     pub plaintext: String,
     /// Whether the payload carries a separate encrypted signing policy.
     pub private_signing: bool,
+    /// Header extensions the container carries, by identifier. Format 3 only.
+    pub extensions: Vec<u16>,
+    /// The error, named as pg-core's `Error` variant, that a reader speaking
+    /// `wire_version` must refuse the container with. `None` when it must open
+    /// it.
+    pub refusal: Option<String>,
     /// Every recipient the container was sealed for.
     pub recipients: Vec<Recipient>,
+}
+
+/// What one reader must do with one case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expectation {
+    /// Open it for every recipient and recover what the manifest promises.
+    Open,
+    /// Refuse it with `IncorrectVersion { expected, found }`: the container is
+    /// in a format the reader predates. Refusing is what the reader is for
+    /// here; aborting on the bytes, or failing with another error, is a break.
+    RefuseVersion {
+        /// The version the reader speaks.
+        expected: u16,
+        /// The version the container claims.
+        found: u16,
+    },
+    /// Refuse it with this `Error` variant: the reader speaks the format, and
+    /// the manifest says why this container must not open.
+    Refuse(String),
+}
+
+/// What a reader that speaks container format `wire_version` must do with
+/// `case`.
+pub fn expectation(wire_version: u16, case: &Case) -> Expectation {
+    if case.wire_version != wire_version {
+        return Expectation::RefuseVersion {
+            expected: wire_version,
+            found: case.wire_version,
+        };
+    }
+
+    match &case.refusal {
+        Some(refusal) => Expectation::Refuse(refusal.clone()),
+        None => Expectation::Open,
+    }
+}
+
+/// The typed error a published reader returned, reduced to what can be
+/// compared across versions. Every pinned `pg-core` has its own `Error` type,
+/// so the per-version module fills this in and the judging is written once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// Where the reader stopped: `"parse"` or `"unseal"`.
+    pub stage: &'static str,
+    /// `Some((expected, found))` when the error was `IncorrectVersion`.
+    pub version: Option<(u16, u16)>,
+    /// The error's `Debug`, which starts with its variant name.
+    pub debug: String,
+    /// The error's `Display`.
+    pub display: String,
+}
+
+/// The variant name a derived `Debug` starts with.
+fn variant(debug: &str) -> &str {
+    debug
+        .split(|c: char| c == '(' || c == '{' || c.is_whitespace())
+        .next()
+        .unwrap_or(debug)
+}
+
+/// Hold one recipient's attempt at a case the reader must refuse against what
+/// [`Expectation`] required: the confirmation line on a clean refusal, the
+/// failure line otherwise.
+///
+/// "It did not open" is not the check. A reader that fails with some other
+/// error stopped somewhere it was not meant to, and only the version error
+/// says it stopped where the format told it to.
+pub fn judge_refusal(label: &str, want: &Expectation, got: Result<(), Refused>) -> Verdict {
+    let refused = match got {
+        Ok(()) => {
+            return Err(format!(
+                "{label}: opened, where it must be refused ({})",
+                describe_expectation(want),
+            ))
+        }
+        Err(refused) => refused,
+    };
+
+    let matches = match want {
+        Expectation::Open => false,
+        Expectation::RefuseVersion { expected, found } => {
+            refused.version == Some((*expected, *found))
+        }
+        Expectation::Refuse(name) => variant(&refused.debug) == name,
+    };
+
+    if matches {
+        Ok(format!(
+            "{label}: {REFUSED_CLEANLY} at {}: {}",
+            refused.stage, refused.display,
+        ))
+    } else {
+        Err(format!(
+            "{label}: refused at {} with {}, where it must be refused ({})",
+            refused.stage,
+            refused.debug,
+            describe_expectation(want),
+        ))
+    }
+}
+
+fn describe_expectation(want: &Expectation) -> String {
+    match want {
+        Expectation::Open => "it must open".to_string(),
+        Expectation::RefuseVersion { expected, found } => format!(
+            "IncorrectVersion {{ expected: {expected}, found: {found} }}: the container is format \
+             {found} and this reader speaks {expected}"
+        ),
+        Expectation::Refuse(name) => format!("with {name}"),
+    }
 }
 
 /// A recipient of a [`Case`].
@@ -111,8 +238,8 @@ pub fn read_manifest(dir: &Path) -> Manifest {
     let path = dir.join("manifest.json");
     let raw = fs::read(&path).unwrap_or_else(|e| {
         panic!(
-            "read {}: {e}\nSeal the sample set first:\n  cargo run -p pg-core --features stream \
-             --example seal-samples -- {}\nor point {ARTIFACTS_ENV} at an existing set.",
+            "read {}: {e}\nSeal the sample set first:\n  cargo run -p pg-core --features \
+             stream,test --example seal-samples -- {}\nor point {ARTIFACTS_ENV} at an existing set.",
             path.display(),
             dir.display(),
         )
@@ -140,16 +267,25 @@ pub fn read_file(dir: &Path, name: &str) -> Vec<u8> {
     fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+/// One recipient's verdict on a case the reader must refuse: the
+/// [`REFUSED_CLEANLY`] line, or the failure. See [`judge_refusal`].
+pub type Verdict = Result<String, String>;
+
 /// A published `pg-core` that must be able to open the sample set.
 pub struct Reader {
     /// Version as it appears on crates.io.
     pub version: &'static str,
-    /// Container version this published reader speaks. Checked against the
-    /// manifest before any ciphertext is handed to it, so a bumped
-    /// `VERSION_V3` is reported once rather than once per case.
+    /// The container format this published reader speaks, read out of the
+    /// published crate itself. A case in any other format must be refused
+    /// with a version error (see [`expectation`]). A reader that speaks two
+    /// formats, which the first pg-core release with format 3 will, needs this
+    /// widened to a set.
     pub wire_version: u16,
     /// Opens one case with every recipient, returning one message per failure.
     pub verify_case: fn(&Path, &Manifest, &Case) -> Vec<String>,
+    /// Tries one case the reader must refuse with every recipient, returning
+    /// [`judge_refusal`]'s verdict for each.
+    pub verify_refusal: fn(&Path, &Manifest, &Case, &Expectation) -> Vec<Verdict>,
 }
 
 /// Describe a plaintext mismatch.
@@ -265,21 +401,103 @@ pub fn child_failures(label: &str, output: &Output) -> Vec<String> {
         return Vec::new();
     }
 
-    let reported: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect();
+    let reported = stdout_lines(output);
     if !reported.is_empty() {
         return reported;
     }
 
-    vec![format!(
-        "{label}: reader {} before it could report{}",
+    vec![died(label, output, "before it could report")]
+}
+
+/// Open one case the reader must refuse in a child process, and turn its
+/// outcome into failure messages.
+///
+/// Same child as [`run_case`]; it works out from the manifest that this case is
+/// one to refuse. What differs is how the parent reads the result: see
+/// [`refusal_failures`].
+pub fn run_refusal_case(
+    runner: &Path,
+    dir: &Path,
+    scratch: &Path,
+    version: &str,
+    case: &Case,
+) -> Vec<String> {
+    let output = Command::new(runner)
+        .arg(dir)
+        .arg(version)
+        .arg(&case.name)
+        .current_dir(scratch)
+        .output()
+        .unwrap_or_else(|e| panic!("run {}: {e}", runner.display()));
+
+    refusal_failures(
+        &format!("pg-core {version}: {}", case.name),
+        &output,
+        &case.recipients,
+    )
+}
+
+/// Interpret a finished `pg-compat-case` run for a case the reader must
+/// refuse, keeping apart the three things "it did not open" can mean.
+///
+/// - The reader refused it cleanly: exit 0, and a [`REFUSED_CLEANLY`] line for
+///   every recipient. Only this passes.
+/// - The reader died: a signal, or a non-zero exit with nothing reported. That
+///   is the allocation abort a shifted header causes, and an abort is not a
+///   refusal however much it looks like "did not open" from outside.
+/// - The reader opened it, or refused it with the wrong error: the child says
+///   which, and exits 1.
+pub fn refusal_failures(label: &str, output: &Output, recipients: &[Recipient]) -> Vec<String> {
+    let reported = stdout_lines(output);
+
+    if !output.status.success() {
+        let failures: Vec<String> = reported
+            .into_iter()
+            .filter(|line| !line.contains(REFUSED_CLEANLY))
+            .collect();
+        if !failures.is_empty() {
+            return failures;
+        }
+        return vec![died(
+            label,
+            output,
+            "instead of refusing the container with a typed error",
+        )];
+    }
+
+    // Exit 0 without the lines is a child that never handed the bytes to the
+    // reader, which must not read as a refusal either.
+    recipients
+        .iter()
+        .filter(|r| {
+            let prefix = format!("{label}/{}: {REFUSED_CLEANLY}", r.id);
+            !reported.iter().any(|line| line.starts_with(&prefix))
+        })
+        .map(|r| {
+            format!(
+                "{label}/{}: the reader exited 0 without reporting that it refused the container",
+                r.id,
+            )
+        })
+        .collect()
+}
+
+fn stdout_lines(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A child that ended without saying anything useful on stdout.
+fn died(label: &str, output: &Output, what: &str) -> String {
+    format!(
+        "{label}: reader {} {what}{}",
         exit_description(&output.status),
         stderr_tail(&output.stderr),
-    )]
+    )
 }
 
 fn exit_description(status: &ExitStatus) -> String {
@@ -343,7 +561,8 @@ macro_rules! reader {
             use serde::Deserialize;
 
             use crate::{
-                describe_plaintext_mismatch, describe_policy_mismatch, read_file, Case, Manifest,
+                describe_plaintext_mismatch, describe_policy_mismatch, judge_refusal, read_file,
+                Case, Expectation, Manifest, Refused, Verdict,
             };
 
             /// The crates.io version this module reads with.
@@ -393,8 +612,10 @@ macro_rules! reader {
                         };
 
                     let opened = match case.mode.as_str() {
-                        "memory" => open_memory(&ct, &vk, &recipient.id, &usk.key),
-                        "stream" => open_stream(&ct, &vk, &recipient.id, &usk.key),
+                        "memory" => open_memory(&ct, &vk, &recipient.id, &usk.key)
+                            .map_err(|r| format!("{}: {}", r.stage, r.display)),
+                        "stream" => open_stream(&ct, &vk, &recipient.id, &usk.key)
+                            .map_err(|r| format!("{}: {}", r.stage, r.display)),
                         other => Err(format!("unknown mode {other}")),
                     };
 
@@ -469,15 +690,79 @@ macro_rules! reader {
                 failures
             }
 
+            /// Try every recipient of a case this reader must refuse, and
+            /// judge each attempt against `want`.
+            ///
+            /// Each recipient is taken the whole way, parse and then unseal, so
+            /// a reader that let the container through reports that it opened
+            /// rather than only that it parsed.
+            pub fn verify_refusal(
+                dir: &Path,
+                manifest: &Manifest,
+                case: &Case,
+                want: &Expectation,
+            ) -> Vec<Verdict> {
+                let vk: Parameters<VerifyingKey> =
+                    match serde_json::from_slice(&read_file(dir, &manifest.verifying_key)) {
+                        Ok(vk) => vk,
+                        Err(e) => {
+                            return vec![Err(format!(
+                                "pg-core {VERSION}: parse {}: {e}",
+                                manifest.verifying_key,
+                            ))];
+                        }
+                    };
+                let vk = vk.public_key;
+                let ct = read_file(dir, &case.ciphertext);
+
+                case.recipients
+                    .iter()
+                    .map(|recipient| {
+                        let label = format!("pg-core {VERSION}: {}/{}", case.name, recipient.id);
+                        let usk: UskResponse =
+                            serde_json::from_slice(&read_file(dir, &recipient.usk)).map_err(
+                                |e| format!("pg-core {VERSION}: parse {}: {e}", recipient.usk),
+                            )?;
+
+                        let attempt = match case.mode.as_str() {
+                            "memory" => open_memory(&ct, &vk, &recipient.id, &usk.key),
+                            "stream" => open_stream(&ct, &vk, &recipient.id, &usk.key),
+                            other => return Err(format!("{label}: unknown mode {other}")),
+                        };
+
+                        judge_refusal(&label, want, attempt.map(|_| ()))
+                    })
+                    .collect()
+            }
+
+            /// This version's typed error, reduced to what the harness compares.
+            /// `IncorrectVersion` is matched by its fields, which every pinned
+            /// release spells the same way, rather than by its message.
+            fn refused(stage: &'static str, e: pg_core::error::Error) -> Refused {
+                let version = match &e {
+                    pg_core::error::Error::IncorrectVersion { expected, found } => {
+                        Some((*expected, *found))
+                    }
+                    _ => None,
+                };
+
+                Refused {
+                    stage,
+                    version,
+                    debug: format!("{e:?}"),
+                    display: e.to_string(),
+                }
+            }
+
             fn open_memory(
                 ct: &[u8],
                 vk: &VerifyingKey,
                 id: &str,
                 usk: &UserSecretKey<CGWKV>,
-            ) -> Result<(Vec<u8>, VerificationResult), String> {
+            ) -> Result<(Vec<u8>, VerificationResult), Refused> {
                 let unsealer = Unsealer::<Vec<u8>, UnsealerMemoryConfig>::new(ct, vk)
-                    .map_err(|e| format!("parse: {e}"))?;
-                unsealer.unseal(id, usk).map_err(|e| format!("unseal: {e}"))
+                    .map_err(|e| refused("parse", e))?;
+                unsealer.unseal(id, usk).map_err(|e| refused("unseal", e))
             }
 
             fn open_stream(
@@ -485,17 +770,17 @@ macro_rules! reader {
                 vk: &VerifyingKey,
                 id: &str,
                 usk: &UserSecretKey<CGWKV>,
-            ) -> Result<(Vec<u8>, VerificationResult), String> {
+            ) -> Result<(Vec<u8>, VerificationResult), Refused> {
                 let mut plain = Vec::new();
                 let verified = futures::executor::block_on(async {
                     let mut reader = futures::io::Cursor::new(ct);
                     let unsealer = Unsealer::<_, UnsealerStreamConfig>::new(&mut reader, vk)
                         .await
-                        .map_err(|e| format!("parse: {e}"))?;
+                        .map_err(|e| refused("parse", e))?;
                     unsealer
                         .unseal(id, usk, &mut plain)
                         .await
-                        .map_err(|e| format!("unseal: {e}"))
+                        .map_err(|e| refused("unseal", e))
                 })?;
 
                 Ok((plain, verified))
@@ -514,11 +799,13 @@ pub fn readers() -> Vec<Reader> {
             version: v0_6_13::VERSION,
             wire_version: v0_6_13::WIRE_VERSION,
             verify_case: v0_6_13::verify_case,
+            verify_refusal: v0_6_13::verify_refusal,
         },
         Reader {
             version: v0_5_10::VERSION,
             wire_version: v0_5_10::WIRE_VERSION,
             verify_case: v0_5_10::verify_case,
+            verify_refusal: v0_5_10::verify_refusal,
         },
     ]
 }
@@ -633,6 +920,225 @@ mod tests {
         let empty = serde_json::json!({"ts": 1, "con": [{"t": "e", "v": ""}]});
 
         assert!(describe_policy_mismatch("public", &absent, &empty).is_some());
+    }
+
+    fn case(wire_version: u16, refusal: Option<&str>) -> Case {
+        Case {
+            name: "format3-mem".to_string(),
+            mode: "memory".to_string(),
+            wire_version,
+            ciphertext: "format3-mem.bin".to_string(),
+            plaintext: "format3-mem.plain".to_string(),
+            private_signing: false,
+            extensions: Vec::new(),
+            refusal: refusal.map(str::to_string),
+            recipients: vec![
+                Recipient {
+                    id: "alice".to_string(),
+                    usk: "usk-alice.json".to_string(),
+                },
+                Recipient {
+                    id: "bob".to_string(),
+                    usk: "usk-bob.json".to_string(),
+                },
+            ],
+        }
+    }
+
+    fn version_error(expected: u16, found: u16) -> Refused {
+        Refused {
+            stage: "parse",
+            version: Some((expected, found)),
+            debug: format!("IncorrectVersion {{ expected: {expected}, found: {found} }}"),
+            display: format!("wrong version, expected: {expected}, found: {found}"),
+        }
+    }
+
+    /// A case in a format the reader does not speak is a refusal whatever else
+    /// the manifest says about it, because the reader stops at the version
+    /// field before it could tell.
+    #[test]
+    fn a_newer_format_is_a_version_refusal_and_the_manifests_refusal_is_for_its_readers() {
+        assert_eq!(
+            expectation(2, &case(3, Some("UnknownCriticalExtension"))),
+            Expectation::RefuseVersion {
+                expected: 2,
+                found: 3
+            },
+        );
+        assert_eq!(
+            expectation(3, &case(3, Some("UnknownCriticalExtension"))),
+            Expectation::Refuse("UnknownCriticalExtension".to_string()),
+        );
+        assert_eq!(expectation(3, &case(3, None)), Expectation::Open);
+        assert_eq!(expectation(2, &case(2, None)), Expectation::Open);
+    }
+
+    #[test]
+    fn a_version_error_naming_both_versions_is_a_clean_refusal() {
+        let want = Expectation::RefuseVersion {
+            expected: 2,
+            found: 3,
+        };
+        let line = judge_refusal(
+            "pg-core 0.6.1: format3-mem/alice",
+            &want,
+            Err(version_error(2, 3)),
+        )
+        .expect("the version error the expectation names is a clean refusal");
+
+        assert!(
+            line.starts_with("pg-core 0.6.1: format3-mem/alice: refused cleanly at parse"),
+            "{line}"
+        );
+    }
+
+    /// "Did not open" is not the assertion: any other error, or a version error
+    /// about another version, stopped the reader somewhere the format did not.
+    #[test]
+    fn a_refusal_with_any_other_error_is_a_failure() {
+        let want = Expectation::RefuseVersion {
+            expected: 2,
+            found: 3,
+        };
+
+        let other = Refused {
+            stage: "parse",
+            version: None,
+            debug: "NotPostGuard".to_string(),
+            display: "the bytestream does not start with the expected prelude".to_string(),
+        };
+        let failure = judge_refusal("pg-core 0.6.1: format3-mem/alice", &want, Err(other))
+            .expect_err("NotPostGuard is not a version refusal");
+        assert!(
+            failure.contains("refused at parse with NotPostGuard"),
+            "{failure}"
+        );
+        assert!(!failure.contains(REFUSED_CLEANLY), "{failure}");
+
+        judge_refusal("x", &want, Err(version_error(2, 4)))
+            .expect_err("a version error about format 4 is not the refusal of a format-3 case");
+    }
+
+    #[test]
+    fn a_container_that_opens_is_not_a_refusal() {
+        let want = Expectation::RefuseVersion {
+            expected: 2,
+            found: 3,
+        };
+        let failure = judge_refusal("pg-core 0.6.1: format3-mem/alice", &want, Ok(()))
+            .expect_err("opening is the opposite of refusing");
+        assert!(
+            failure.contains("opened, where it must be refused"),
+            "{failure}"
+        );
+    }
+
+    /// A named refusal is matched on the variant, not on a message that a
+    /// release is free to reword.
+    #[test]
+    fn a_named_refusal_matches_on_the_variant_name() {
+        let want = Expectation::Refuse("UnknownCriticalExtension".to_string());
+        let refused = |debug: &str| Refused {
+            stage: "parse",
+            version: None,
+            debug: debug.to_string(),
+            display: String::new(),
+        };
+
+        judge_refusal("x", &want, Err(refused("UnknownCriticalExtension(65535)")))
+            .expect("the named variant");
+        judge_refusal("x", &want, Err(refused("UnknownCriticalExtensionAlike(1)")))
+            .expect_err("a longer name sharing the prefix is another variant");
+        judge_refusal("x", &want, Err(refused("SuiteNotSupported(0)")))
+            .expect_err("another variant");
+    }
+
+    /// The distinction #341 is about. A reader that aborts on a newer format
+    /// did not refuse it, and the run must say so rather than count a dead
+    /// child as one more case that did not open.
+    #[cfg(unix)]
+    #[test]
+    fn an_aborting_reader_is_not_a_clean_refusal() {
+        let out = run("echo 'memory allocation of 21474836480 bytes failed' >&2; kill -ABRT $$");
+        let failures = refusal_failures(
+            "pg-core 0.6.1: format3-mem",
+            &out,
+            &case(3, None).recipients,
+        );
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with(
+                "pg-core 0.6.1: format3-mem: reader died on signal 6 instead of refusing the \
+                 container with a typed error"
+            ),
+            "{failures:?}"
+        );
+        assert!(
+            failures[0].ends_with("memory allocation of 21474836480 bytes failed"),
+            "{failures:?}"
+        );
+    }
+
+    #[test]
+    fn a_refusal_confirmed_for_every_recipient_passes() {
+        let out = run(
+            "echo 'pg-core 0.6.1: format3-mem/alice: refused cleanly at parse: wrong version'; \
+             echo 'pg-core 0.6.1: format3-mem/bob: refused cleanly at parse: wrong version'",
+        );
+        assert!(refusal_failures(
+            "pg-core 0.6.1: format3-mem",
+            &out,
+            &case(3, None).recipients
+        )
+        .is_empty());
+    }
+
+    /// Exit 0 is also what a child that never handed the bytes to a reader
+    /// looks like, so a refusal needs its confirmation, per recipient.
+    #[test]
+    fn a_silent_success_is_not_a_refusal() {
+        let out =
+            run("echo 'pg-core 0.6.1: format3-mem/alice: refused cleanly at parse: wrong version'");
+        assert_eq!(
+            refusal_failures(
+                "pg-core 0.6.1: format3-mem",
+                &out,
+                &case(3, None).recipients
+            ),
+            vec![
+                "pg-core 0.6.1: format3-mem/bob: the reader exited 0 without reporting that it \
+                 refused the container"
+            ],
+        );
+        assert_eq!(
+            refusal_failures(
+                "pg-core 0.6.1: format3-mem",
+                &run("exit 0"),
+                &case(3, None).recipients
+            )
+            .len(),
+            2,
+        );
+    }
+
+    /// When some recipients refused cleanly and one did not, the failures are
+    /// what gets reported, not the confirmations.
+    #[test]
+    fn a_partly_refused_case_reports_only_its_failures() {
+        let out = run(
+            "echo 'pg-core 0.6.1: format3-mem/alice: refused cleanly at parse: wrong version'; \
+             echo 'pg-core 0.6.1: format3-mem/bob: opened, where it must be refused'; exit 1",
+        );
+        assert_eq!(
+            refusal_failures(
+                "pg-core 0.6.1: format3-mem",
+                &out,
+                &case(3, None).recipients
+            ),
+            vec!["pg-core 0.6.1: format3-mem/bob: opened, where it must be refused"],
+        );
     }
 
     #[test]
