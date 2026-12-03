@@ -216,6 +216,11 @@ const MAP_BUDGET_TEST_COMMAND: &str = "scripts/map-budget-test.sh";
 /// [`the_changed_paths_scripts_self_test_runs_in_ci`].
 const CHANGED_PATHS_TEST_COMMAND: &str = "scripts/changed-paths-test.sh";
 
+/// The command behind `build.yml`'s `tracked-ignored` job (#275): every file
+/// that is tracked *and* matched by an ignore rule. Empty on a healthy tree.
+/// See [`no_file_may_be_both_tracked_and_ignored`].
+const TRACKED_IGNORED_COMMAND: &str = "git ls-files -ci --exclude-standard";
+
 /// `test-wasm-browsers`'s corrected step (#416): a bare `run:` invoking
 /// `wasm-pack test` directly, with the browser flag intact and no backslash
 /// ahead of it. The backslash at `build.yml:107` was an artifact of
@@ -1530,4 +1535,47 @@ fn the_dotnet_publish_scripts_self_tests_run_in_ci() {
 
     step_with(&steps, "scripts/nuget-login-test.sh", BUILD_WORKFLOW);
     step_with(&steps, "scripts/nupkg-check-test.sh", BUILD_WORKFLOW);
+}
+
+/// A file that is tracked and also matched by `.gitignore` stops release-plz
+/// (#273). #241 committed fixtures that root `.gitignore`'s `*.pem` matched,
+/// and `delivery.yml`'s `Release-plz PR` job failed for two weeks while
+/// `Release-plz release` stayed green. The `tracked-ignored` job (#275) catches
+/// that on the PR that causes it.
+///
+/// What would quietly undo it: deleting the job, guarding it with an `if:` or a
+/// path filter (a `.gitignore` edit or a new file anywhere can cause the
+/// state, so no path list is narrow enough), or keeping the command and
+/// dropping the `exit 1`, so the list is printed and the job stays green.
+#[test]
+fn no_file_may_be_both_tracked_and_ignored() {
+    let job = job(&workflow(BUILD_WORKFLOW), "tracked-ignored", BUILD_WORKFLOW);
+    let steps = steps(&job);
+
+    assert_eq!(
+        field(&job, "if"),
+        None,
+        "the `tracked-ignored` job has a job-level `if:`; it has to run on every push and PR",
+    );
+    assert!(
+        !job.contains("changed-paths.sh"),
+        "the `tracked-ignored` job is behind a path filter; a `.gitignore` edit or a new file \
+         anywhere can make a file tracked and ignored, so it has to run on every change",
+    );
+
+    step_with(&steps, "actions/checkout", BUILD_WORKFLOW);
+
+    let check = step_with(&steps, TRACKED_IGNORED_COMMAND, BUILD_WORKFLOW);
+    assert!(
+        !check
+            .lines()
+            .any(|line| line.trim_start().starts_with("if:")),
+        "the step running {TRACKED_IGNORED_COMMAND:?} has an `if:`, so it can be skipped while \
+         the job reports green",
+    );
+    assert!(
+        check.contains("exit 1"),
+        "the step running {TRACKED_IGNORED_COMMAND:?} never exits non-zero, so it prints the \
+         files release-plz will refuse to run on and the job still reports green",
+    );
 }
