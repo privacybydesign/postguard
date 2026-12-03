@@ -158,7 +158,7 @@ jobs:
           - browser: safari
             os: macos-latest
     runs-on: ${{ matrix.os }}
-    # The suite is 16 tests and finishes in ~25s; a passing job is 2-6 minutes,
+    # The suite is 24 tests and finishes in ~25s; a passing job is 2-6 minutes,
     # almost all of it `cargo install wasm-pack` and the release build. 12
     # minutes is ~2x the slowest observed success. The previous budget was 20
     # minutes inside a `nick-fields/retry` wrapper, which on 2026-09-03 turned
@@ -168,7 +168,7 @@ jobs:
     env:
       # A timer over the whole `wasm-pack test` run, not per test: it starts
       # after the page navigates and waits, in one clock, for `test result: `
-      # to appear across all 16 tests (#453). Safari's green runs take up to
+      # to appear across all 24 tests (#453). Safari's green runs take up to
       # ~31s; 70 is ~2x that. It does NOT bound a wedged safaridriver session
       # -- that is what `timeout-minutes` above is for.
       WASM_BINDGEN_TEST_TIMEOUT: 70

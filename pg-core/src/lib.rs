@@ -172,7 +172,7 @@
 //! associated data. In format 3 every element is authenticated over all bytes before it on the
 //! wire: the header signature over preamble ‖ header, the DEM's associated data over preamble ‖
 //! header ‖ header-signature block, and the message signature over all of that followed by the
-//! message. Format 3 is implemented for in-memory containers; streaming containers are format 2.
+//! message. In streaming mode every segment, not only the first, takes that same associated data.
 
 // The crate links std, but its code imports String, Vec and BTreeMap through
 // `alloc::` paths and uses alloc's `vec!` and `format!`. std re-exports the

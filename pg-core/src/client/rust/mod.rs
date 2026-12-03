@@ -25,7 +25,6 @@ pub mod stream;
 pub struct SealerMemoryConfig {
     key: [u8; KEY_SIZE],
     nonce: [u8; IV_SIZE],
-    version: u16,
 }
 
 /// In-memory configuration for an [`Unsealer`].
@@ -109,36 +108,9 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
             header,
             pub_sign_key: crate::client::canonical_signing_key(pub_sign_key),
             priv_sign_key: None,
-            config: SealerMemoryConfig {
-                key,
-                nonce,
-                version: VERSION_2,
-            },
+            version: VERSION_2,
+            config: SealerMemoryConfig { key, nonce },
         })
-    }
-
-    /// Choose the container format to write: [`VERSION_2`], the default, or [`VERSION_3`].
-    ///
-    /// Format 3 authenticates the preamble and the header-signature block as well (see
-    /// [`VERSION_3`]). Only readers from the release that introduced it open it, so opt in only
-    /// when every recipient's reader is that recent.
-    ///
-    /// Errors on a version this sealer cannot write.
-    pub fn with_version(mut self, version: u16) -> Result<Self, Error> {
-        self.config.version = memory::writable_version(version)?;
-        Ok(self)
-    }
-
-    /// Adds a format-3 header extension. Test-only.
-    ///
-    /// No extension identifier is allocated yet, so there is nothing a caller could write
-    /// legitimately, and a public writer would let callers claim identifiers pg-core has yet to
-    /// allocate. It exists so readers can be tested against extensions a real sealer wrote.
-    #[cfg(feature = "test")]
-    #[doc(hidden)]
-    pub fn with_extension(mut self, id: u16, data: Vec<u8>) -> Self {
-        self.header.extensions.insert(id, data);
-        self
     }
 
     /// Seals the entire payload.
@@ -149,12 +121,12 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
             size: message.len().try_into()?,
         });
 
-        let memory::SealPrefix {
+        let framing::SealPrefix {
             mut out,
             aad_len,
             signer,
-        } = memory::seal_prefix(
-            self.config.version,
+        } = framing::seal_prefix(
+            self.version,
             &self.header,
             &self.pub_sign_key,
             self.rng,
@@ -196,17 +168,18 @@ impl Unsealer<Vec<u8>, UnsealerMemoryConfig> {
     ///
     /// Opens format 2 and format 3, dispatching on the version in the preamble.
     pub fn new(input: impl AsRef<[u8]>, vk: &VerifyingKey) -> Result<Self, Error> {
-        let prefix = memory::open_prefix(input.as_ref(), vk)?;
+        let prefix = framing::open_prefix(input.as_ref(), vk)?;
+        let message_len = memory_mode_checked(&prefix.header)?;
 
         Ok(Self {
             version: prefix.version,
             header: prefix.header,
             pub_id: prefix.pub_id,
-            r: prefix.ct.to_vec(),
+            r: prefix.payload.to_vec(),
             verifier: prefix.verifier,
             vk: vk.clone(),
             config: UnsealerMemoryConfig {
-                message_len: prefix.message_len,
+                message_len,
                 aad: prefix.aad.to_vec(),
             },
         })
@@ -704,8 +677,9 @@ mod tests {
     }
 
     /// Splits a format-3 container into its preamble, header, header-signature block (length
-    /// prefix included) and ciphertext.
-    fn split_3(sealed: &[u8]) -> (&[u8], &[u8], &[u8], &[u8]) {
+    /// prefix included) and ciphertext. The streaming tests use it too: the prefix is the same in
+    /// both modes.
+    pub(super) fn split_3(sealed: &[u8]) -> (&[u8], &[u8], &[u8], &[u8]) {
         let header_len = u32::from_be_bytes(
             sealed[PREAMBLE_SIZE_3 - HEADER_SIZE_SIZE..PREAMBLE_SIZE_3]
                 .try_into()
@@ -730,7 +704,7 @@ mod tests {
     /// Assembles a format-3 container from the first eight bytes of `preamble`, `header` (the
     /// header length is rewritten to match), a header signature over preamble ‖ header made with
     /// `signer`'s key and carrying `signer`'s policy, and `ct`.
-    fn assemble_3<R: rand::RngCore + rand::CryptoRng>(
+    pub(super) fn assemble_3<R: rand::RngCore + rand::CryptoRng>(
         preamble: &[u8],
         header: &[u8],
         signer: &crate::artifacts::SigningKeyExt,

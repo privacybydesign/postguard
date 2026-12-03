@@ -1,10 +1,10 @@
-//! An in-memory container up to its ciphertext, for both backends.
+//! A container up to its payload, for both backends and both modes.
 //!
-//! The two backends frame a container identically and differ only in the AEAD they call, so the
-//! preamble, the header and the header signature are written and checked here, once, together
-//! with what the binding rule makes each of them cover. A backend gets back the bytes it passes
-//! to its AEAD as associated data and the signer or verifier the message signature continues
-//! from.
+//! Every container starts the same way: preamble, header, header-signature block. The backends
+//! differ only in the AEAD they call and the modes only in how they cut up the payload after that
+//! prefix, so the prefix is written and checked here, once, together with what the binding rule
+//! makes each element cover. A sealer or reader gets back the bytes it passes to its AEAD as
+//! associated data and the signer or verifier the message signature continues from.
 //!
 //! In format 2 the header signature covers the header, the associated data is empty and the
 //! message signature covers header ‖ message. In format 3 each element covers every byte before
@@ -19,9 +19,13 @@
 //! The header-signature block is its `u32` length prefix and the bincode-encoded
 //! [`SignatureExt`] after it. A swapped block therefore changes the associated data, and the AEAD
 //! refuses to decrypt instead of reporting the wrong sender.
+//!
+//! In streaming mode every segment takes the same associated data: the whole prefix in format 3,
+//! nothing in format 2. No segment is special, so a segment moved in from a container with
+//! another prefix fails its tag check wherever it lands.
 
 use super::header::{SignatureExt, Suite};
-use super::{Header, Mode};
+use super::Header;
 
 use crate::artifacts::{SigningKeyExt, VerifyingKey};
 use crate::consts::*;
@@ -35,13 +39,13 @@ use alloc::vec::Vec;
 use ibs::gg::{Signer, Verifier};
 use rand::{CryptoRng, RngCore};
 
-/// What a sealer writes before the ciphertext.
+/// What a sealer writes before the payload.
 pub(crate) struct SealPrefix {
-    /// The container up to the ciphertext.
+    /// The container up to the payload.
     pub out: Vec<u8>,
 
     /// How many leading bytes of `out` the AEAD authenticates: none in format 2, all of them in
-    /// format 3.
+    /// format 3. In streaming mode, every segment authenticates these.
     pub aad_len: usize,
 
     /// The signer the message signature continues from.
@@ -52,11 +56,11 @@ pub(crate) struct SealPrefix {
 pub(crate) fn writable_version(version: u16) -> Result<u16, Error> {
     match version {
         VERSION_2 | VERSION_3 => Ok(version),
-        found => Err(not_writable(found)),
+        found => Err(unsupported_version(found)),
     }
 }
 
-fn not_writable(found: u16) -> Error {
+fn unsupported_version(found: u16) -> Error {
     Error::IncorrectVersion {
         expected: VERSION_3,
         found,
@@ -65,7 +69,7 @@ fn not_writable(found: u16) -> Error {
 
 /// Writes the preamble, the header and the header-signature block of a `version` container.
 ///
-/// The header must already carry the in-memory mode, since its bytes are what gets signed.
+/// The header must already carry its final mode, since its bytes are what gets signed.
 pub(crate) fn seal_prefix<R: RngCore + CryptoRng>(
     version: u16,
     header: &Header,
@@ -120,7 +124,7 @@ pub(crate) fn seal_prefix<R: RngCore + CryptoRng>(
                 signer,
             })
         }
-        found => Err(not_writable(found)),
+        found => Err(unsupported_version(found)),
     }
 }
 
@@ -139,84 +143,153 @@ fn push_signature_block(
     Ok(())
 }
 
-/// What a reader learns from the bytes before the ciphertext.
-pub(crate) struct OpenPrefix<'a> {
-    /// The version in the preamble.
-    pub version: u16,
+/// A preamble, in the layout its version names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Preamble {
+    /// Format 2: prelude, version, header length.
+    V2 { header_len: usize },
 
-    /// The header, its signature verified.
-    pub header: Header,
-
-    /// The sender claimed by the header-signature block.
-    pub pub_id: Policy,
-
-    /// The message length the header announces.
-    pub message_len: usize,
-
-    /// The bytes the AEAD authenticates: empty in format 2, everything before the ciphertext in
-    /// format 3.
-    pub aad: &'a [u8],
-
-    /// The verifier the message signature continues from.
-    pub verifier: Verifier,
-
-    /// The ciphertext.
-    pub ct: &'a [u8],
+    /// Format 3: prelude, version, suite, header length.
+    V3 { suite: Suite, header_len: usize },
 }
 
-/// Reads an in-memory container of any format this version opens, up to its ciphertext, and
-/// verifies its header signature.
-pub(crate) fn open_prefix<'a>(b: &'a [u8], vk: &VerifyingKey) -> Result<OpenPrefix<'a>, Error> {
-    // The format-2 preamble is the shorter one, so less than that is not a preamble at all.
+impl Preamble {
+    /// The version it carries.
+    pub(crate) fn version(&self) -> u16 {
+        match self {
+            Self::V2 { .. } => VERSION_2,
+            Self::V3 { .. } => VERSION_3,
+        }
+    }
+
+    /// Its length on the wire.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::V2 { .. } => PREAMBLE_SIZE,
+            Self::V3 { .. } => PREAMBLE_SIZE_3,
+        }
+    }
+
+    /// The length of the header that follows it.
+    pub(crate) fn header_len(&self) -> usize {
+        match self {
+            Self::V2 { header_len } | Self::V3 { header_len, .. } => *header_len,
+        }
+    }
+}
+
+/// Reads the prelude and the version off the start of `b`, which holds at least the shorter,
+/// format-2 preamble.
+fn version(b: &[u8]) -> Result<u16, Error> {
     let (shortest, _) = try_split_at(b, PREAMBLE_SIZE, "preamble")?;
     if shortest[..PRELUDE_SIZE] != PRELUDE {
         return Err(Error::NotPostGuard);
     }
 
     // Bytes 4..6 in every format: the one field a reader can read before it knows the format.
-    let version = u16::from_be_bytes(
+    Ok(u16::from_be_bytes(
         shortest[PRELUDE_SIZE..PRELUDE_SIZE + VERSION_SIZE]
             .try_into()
             .map_err(|_e| Error::FormatViolation(String::from("version")))?,
-    );
+    ))
+}
 
-    match version {
+/// The length of the preamble `b` starts with, as its version says.
+///
+/// `b` holds at least [`PREAMBLE_SIZE`] bytes, the shorter preamble. A streaming reader reads that
+/// much, asks this how long the preamble is, and then reads the rest.
+pub(crate) fn preamble_len(b: &[u8]) -> Result<usize, Error> {
+    match version(b)? {
+        VERSION_2 => Ok(PREAMBLE_SIZE),
+        VERSION_3 => Ok(PREAMBLE_SIZE_3),
+        found => Err(unsupported_version(found)),
+    }
+}
+
+/// Reads the preamble `b` starts with, in any format this version opens.
+pub(crate) fn read_preamble(b: &[u8]) -> Result<Preamble, Error> {
+    match version(b)? {
         VERSION_2 => {
-            let (preamble, rest) = try_split_at(b, PREAMBLE_SIZE, "preamble")?;
+            let (preamble, _) = try_split_at(b, PREAMBLE_SIZE, "preamble")?;
             let (_, header_len) = preamble_checked(preamble)?;
-            let (header_bytes, rest) = try_split_at(rest, header_len, "header")?;
-            let (h_sig_ext, ct) = split_signature_block(rest)?;
 
+            Ok(Preamble::V2 { header_len })
+        }
+        VERSION_3 => {
+            let (preamble, _) = try_split_at(b, PREAMBLE_SIZE_3, "preamble")?;
+            let (suite, header_len) = preamble_3_checked(preamble)?;
+
+            Ok(Preamble::V3 { suite, header_len })
+        }
+        found => Err(unsupported_version(found)),
+    }
+}
+
+/// What a reader learns from the bytes before the payload.
+pub(crate) struct OpenPrefix<'a> {
+    /// The version in the preamble.
+    pub version: u16,
+
+    /// The header, its signature verified. Its mode is the caller's to check.
+    pub header: Header,
+
+    /// The sender claimed by the header-signature block.
+    pub pub_id: Policy,
+
+    /// The bytes the AEAD authenticates: empty in format 2, everything before the payload in
+    /// format 3. In streaming mode, every segment authenticates these.
+    pub aad: &'a [u8],
+
+    /// The verifier the message signature continues from.
+    pub verifier: Verifier,
+
+    /// Whatever follows the prefix in the input.
+    pub payload: &'a [u8],
+}
+
+/// Reads a container of any format this version opens, up to its payload, and verifies its
+/// header signature.
+///
+/// `b` starts at the preamble. An in-memory reader passes the whole container and gets the
+/// ciphertext back as `payload`. A streaming reader passes the prefix alone, which it reads with
+/// the help of [`preamble_len`] and [`read_preamble`], and gets an empty `payload`.
+pub(crate) fn open_prefix<'a>(b: &'a [u8], vk: &VerifyingKey) -> Result<OpenPrefix<'a>, Error> {
+    let preamble = read_preamble(b)?;
+    let rest = &b[preamble.len()..];
+    let (header_bytes, rest) = try_split_at(rest, preamble.header_len(), "header")?;
+    let (h_sig_ext, payload) = split_signature_block(rest)?;
+
+    let (header, aad, verifier) = match preamble {
+        Preamble::V2 { .. } => {
             let verifier = Verifier::default().chain(header_bytes);
             verify_header_signature(&verifier, &h_sig_ext, vk)?;
 
             let header: Header = crate::bincode_compat::deserialize(header_bytes)?;
 
-            finish(version, header, h_sig_ext, &[], verifier, ct)
+            (header, &b[..0], verifier)
         }
-        VERSION_3 => {
-            let (preamble, rest) = try_split_at(b, PREAMBLE_SIZE_3, "preamble")?;
-            let (suite, header_len) = preamble_3_checked(preamble)?;
-            let (header_bytes, rest) = try_split_at(rest, header_len, "header")?;
-            let (h_sig_ext, ct) = split_signature_block(rest)?;
-
+        Preamble::V3 { suite, .. } => {
             // Header signature: preamble ‖ header.
-            let signed = &b[..PREAMBLE_SIZE_3 + header_len];
+            let signed = &b[..preamble.len() + header_bytes.len()];
             verify_header_signature(&Verifier::default().chain(signed), &h_sig_ext, vk)?;
 
             let header = Header::from_bytes_3(header_bytes, suite)?;
 
-            // Associated data and message signature: everything before the ciphertext.
-            let aad = &b[..b.len() - ct.len()];
-            let verifier = Verifier::default().chain(aad);
+            // Associated data and message signature: everything before the payload.
+            let aad = &b[..b.len() - payload.len()];
 
-            finish(version, header, h_sig_ext, aad, verifier, ct)
+            (header, aad, Verifier::default().chain(aad))
         }
-        found => Err(Error::IncorrectVersion {
-            expected: VERSION_3,
-            found,
-        }),
-    }
+    };
+
+    Ok(OpenPrefix {
+        version: preamble.version(),
+        header,
+        pub_id: h_sig_ext.pol,
+        aad,
+        verifier,
+        payload,
+    })
 }
 
 /// Reads a format-3 preamble: the suite and the header length.
@@ -245,10 +318,10 @@ fn preamble_3_checked(preamble: &[u8]) -> Result<(Suite, usize), Error> {
 fn split_signature_block(b: &[u8]) -> Result<(SignatureExt, &[u8]), Error> {
     let (h_sig_len_bytes, b) = try_split_at(b, SIG_SIZE_SIZE, "header signature length")?;
     let h_sig_len = u32::from_be_bytes(h_sig_len_bytes.try_into()?);
-    let (h_sig_bytes, ct) = try_split_at(b, h_sig_len as usize, "header signature")?;
+    let (h_sig_bytes, payload) = try_split_at(b, h_sig_len as usize, "header signature")?;
     let h_sig_ext: SignatureExt = crate::bincode_compat::deserialize(h_sig_bytes)?;
 
-    Ok((h_sig_ext, ct))
+    Ok((h_sig_ext, payload))
 }
 
 fn verify_header_signature(
@@ -263,28 +336,4 @@ fn verify_header_signature(
     }
 
     Ok(())
-}
-
-fn finish<'a>(
-    version: u16,
-    header: Header,
-    h_sig_ext: SignatureExt,
-    aad: &'a [u8],
-    verifier: Verifier,
-    ct: &'a [u8],
-) -> Result<OpenPrefix<'a>, Error> {
-    let message_len = match header.mode {
-        Mode::InMemory { size } => size as usize,
-        _ => return Err(Error::ModeNotSupported(header.mode)),
-    };
-
-    Ok(OpenPrefix {
-        version,
-        header,
-        pub_id: h_sig_ext.pol,
-        message_len,
-        aad,
-        verifier,
-        ct,
-    })
 }

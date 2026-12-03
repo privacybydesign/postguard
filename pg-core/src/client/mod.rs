@@ -4,8 +4,8 @@
 //! - Encrypting, signing, packing metadata (*sealing*),
 //! - Decrypting, verifying, unpacking metadata (*unsealing*).
 
+mod framing;
 mod header;
-mod memory;
 
 pub use header::{Algorithm, Header, Mode, RecipientHeader};
 
@@ -54,6 +54,9 @@ pub struct Sealer<'r, R, C> {
     // An optional private signing key.
     // The signature and claims are encrypted and not visible to outsiders.
     priv_sign_key: Option<SigningKeyExt>,
+
+    // The container format to write. `VERSION_2` unless `with_version` asks for another.
+    version: u16,
 }
 
 impl<'r, R, C> Sealer<'r, R, C> {
@@ -65,6 +68,30 @@ impl<'r, R, C> Sealer<'r, R, C> {
         priv_sign_key.policy.canonicalize();
 
         self.priv_sign_key = Some(priv_sign_key);
+        self
+    }
+
+    /// Choose the container format to write: [`VERSION_2`], the default, or [`VERSION_3`].
+    ///
+    /// Format 3 authenticates the preamble and the header-signature block as well (see
+    /// [`VERSION_3`]), in memory and in streaming mode. Only readers from the release that
+    /// introduced it open it, so opt in only when every recipient's reader is that recent.
+    ///
+    /// Errors on a version this sealer cannot write.
+    pub fn with_version(mut self, version: u16) -> Result<Self, crate::error::Error> {
+        self.version = framing::writable_version(version)?;
+        Ok(self)
+    }
+
+    /// Adds a format-3 header extension. Test-only.
+    ///
+    /// No extension identifier is allocated yet, so there is nothing a caller could write
+    /// legitimately, and a public writer would let callers claim identifiers pg-core has yet to
+    /// allocate. It exists so readers can be tested against extensions a real sealer wrote.
+    #[cfg(feature = "test")]
+    #[doc(hidden)]
+    pub fn with_extension(mut self, id: u16, data: alloc::vec::Vec<u8>) -> Self {
+        self.header.extensions.insert(id, data);
         self
     }
 }
@@ -148,6 +175,14 @@ pub(crate) mod sealed {
 impl From<futures::io::Error> for crate::error::Error {
     fn from(e: futures::io::Error) -> Self {
         Self::FuturesIO(e)
+    }
+}
+
+/// The message length an in-memory header announces, or an error for a header in another mode.
+fn memory_mode_checked(h: &Header) -> Result<usize, crate::error::Error> {
+    match h.mode {
+        Mode::InMemory { size } => Ok(size as usize),
+        _ => Err(crate::error::Error::ModeNotSupported(h.mode)),
     }
 }
 
