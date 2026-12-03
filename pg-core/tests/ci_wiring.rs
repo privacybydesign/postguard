@@ -379,6 +379,20 @@ fn step_with<'a>(steps: &'a [String], needle: &str, file: &str) -> &'a str {
     found[0]
 }
 
+/// Whether a step carries an `if:` in either place YAML lets it sit: as the
+/// step's first key, behind the `- ` that opens the step (`- if: ...`, the
+/// form `build.yml`'s clippy matrix uses), or as a later key on a line of its
+/// own. [`steps`] keeps the `      - ` on each step's first line, so trimming
+/// whitespace alone leaves `- if:` and misses the first form (#526 review).
+/// [`a_step_level_if_is_found_in_either_position`] holds this to both.
+fn step_has_if(step: &str) -> bool {
+    step.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("- ").map_or(line, str::trim_start);
+        line.starts_with("if:")
+    })
+}
+
 /// The paths of the single path filter in a job: the `FILTERS` block its
 /// `scripts/changed-paths.sh` step reads.
 ///
@@ -1567,9 +1581,7 @@ fn no_file_may_be_both_tracked_and_ignored() {
 
     let check = step_with(&steps, TRACKED_IGNORED_COMMAND, BUILD_WORKFLOW);
     assert!(
-        !check
-            .lines()
-            .any(|line| line.trim_start().starts_with("if:")),
+        !step_has_if(check),
         "the step running {TRACKED_IGNORED_COMMAND:?} has an `if:`, so it can be skipped while \
          the job reports green",
     );
@@ -1577,5 +1589,45 @@ fn no_file_may_be_both_tracked_and_ignored() {
         check.contains("exit 1"),
         "the step running {TRACKED_IGNORED_COMMAND:?} never exits non-zero, so it prints the \
          files release-plz will refuse to run on and the job still reports green",
+    );
+}
+
+/// The `if:` reader [`no_file_may_be_both_tracked_and_ignored`] relies on,
+/// held to both positions a step's `if:` can take. The first-key form slipped
+/// past the check the first time (#526 review): [`steps`] keeps the `- ` on a
+/// step's first line, so a reader that only trimmed whitespace never saw it,
+/// and a step guarded that way would be skipped on every PR while the job
+/// stayed green. The steps go through [`steps`] here, not straight to
+/// [`step_has_if`], so the reader is tested on the text it is really handed.
+///
+/// The third step is the shape the real check has: a `run:` block whose shell
+/// `if [ ... ]` must not read as a step-level `if:`.
+#[test]
+fn a_step_level_if_is_found_in_either_position() {
+    let job = "    steps:
+      - if: github.event_name == 'push'
+        run: first-key
+      - name: Later key
+        if: github.event_name == 'push'
+        run: later-key
+      - name: No guard
+        run: |
+          if [ -n \"$x\" ]; then
+            exit 1
+          fi
+";
+    let steps = steps(job);
+
+    assert!(
+        step_has_if(step_with(&steps, "first-key", BUILD_WORKFLOW)),
+        "a step whose first key is `if:` (`- if: ...`) reads as unguarded",
+    );
+    assert!(
+        step_has_if(step_with(&steps, "later-key", BUILD_WORKFLOW)),
+        "a step with `if:` on a later line reads as unguarded",
+    );
+    assert!(
+        !step_has_if(step_with(&steps, "No guard", BUILD_WORKFLOW)),
+        "a shell `if` inside a `run:` block reads as a step-level `if:`",
     );
 }
