@@ -104,8 +104,12 @@ const SEMVER_FILTER: [&str; 7] = [
 /// The sealer the whole wire gate is built on. `--locked` is part of the
 /// contract, not a nicety: the bytes HEAD produces are a function of the root
 /// lockfile, so a run that silently re-resolved would be measuring a tree that
-/// was never committed.
-const SEAL_COMMAND: &str = "cargo run --locked -p pg-core --features stream --example seal-samples";
+/// was never committed. `test` is part of it too (#341): the format-3 extension
+/// cases are written by `Sealer::with_extension`, which exists only under that
+/// feature, and the example requires it so a run without it fails rather than
+/// sealing a set without them.
+const SEAL_COMMAND: &str =
+    "cargo run --locked -p pg-core --features stream,test --example seal-samples";
 
 /// The reporter script `delivery.yml`'s `changelog-coverage` job must call, as
 /// one bare command (#429). The job used to run the reporting loop -- reading

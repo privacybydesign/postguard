@@ -27,13 +27,25 @@ async function withManifest(manifest, body) {
 test('a newer schema version is refused rather than skipped', async () => {
   const ahead = { schemaVersion: SUPPORTED_SCHEMA_VERSION + 1, cases: [{ name: 'mem' }] };
   await withManifest(ahead, async (dir) => {
-    await assert.rejects(readManifest(dir), /is not the 1 this reader understands/);
+    await assert.rejects(
+      readManifest(dir),
+      new RegExp(`is not the ${SUPPORTED_SCHEMA_VERSION} this reader understands`),
+    );
   });
 });
 
 test('a set with no cases is refused', async () => {
   await withManifest({ schemaVersion: SUPPORTED_SCHEMA_VERSION, cases: [] }, async (dir) => {
     await assert.rejects(readManifest(dir), /would pass without reading anything/);
+  });
+});
+
+test('a case that does not say which format it is in is refused', async () => {
+  // Whether a reader must open a case or refuse it turns on its format, so a
+  // case without one would be guessed at rather than checked.
+  const kase = { name: 'mem', recipients: [{ id: 'alice', usk: 'usk-alice.json' }] };
+  await withManifest({ schemaVersion: SUPPORTED_SCHEMA_VERSION, cases: [kase] }, async (dir) => {
+    await assert.rejects(readManifest(dir), /case mem declares no wireVersion/);
   });
 });
 

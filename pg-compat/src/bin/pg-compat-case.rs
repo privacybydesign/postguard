@@ -4,14 +4,19 @@
 //! pg-compat-case <artifacts-dir> <pg-core-version> <case-name>
 //! ```
 //!
-//! Prints one line per failure and exits 1; exits 0 when the case opens. The
+//! For a case the reader must open, it prints one line per failure and exits
+//! 1, or exits 0 when the case opens. For a case the reader must refuse (one in
+//! a container format the reader predates), it prints one `refused cleanly`
+//! line per recipient and exits 0 when every recipient was refused the way
+//! [`pg_compat::Expectation`] requires, or prints the failures and exits 1. The
 //! gate (`tests/wire_compat.rs`) runs one of these per case so that a reader
-//! that aborts on a shifted header only loses its own case.
+//! that aborts on a shifted header only loses its own case, and so that the
+//! abort is told apart from a clean refusal.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use pg_compat::{read_manifest, reader};
+use pg_compat::{expectation, read_manifest, reader, Expectation};
 
 const USAGE: &str = "usage: pg-compat-case <artifacts-dir> <pg-core-version> <case-name>";
 
@@ -30,23 +35,25 @@ fn main() -> ExitCode {
 
     let manifest = read_manifest(&dir);
 
-    // The gate checks this once per reader before it spawns anything, so this
-    // is for hand-runs. Without it a version bump reaches the published reader
-    // as shifted bytes, which is the allocation abort rather than a message.
-    if manifest.wire_version != reader.wire_version {
-        println!(
-            "pg-core {version}: sample set claims wire version {}, this reader speaks {}",
-            manifest.wire_version, reader.wire_version,
-        );
-        return ExitCode::FAILURE;
-    }
-
     let Some(case) = manifest.cases.iter().find(|c| &c.name == case_name) else {
         eprintln!("the sample set has no case named {case_name}");
         return ExitCode::from(2);
     };
 
-    let failures = (reader.verify_case)(&dir, &manifest, case);
+    let failures = match expectation(reader.wire_version, case) {
+        Expectation::Open => (reader.verify_case)(&dir, &manifest, case),
+        want => {
+            let mut failures = Vec::new();
+            for verdict in (reader.verify_refusal)(&dir, &manifest, case, &want) {
+                match verdict {
+                    Ok(confirmed) => println!("{confirmed}"),
+                    Err(failure) => failures.push(failure),
+                }
+            }
+            failures
+        }
+    };
+
     for failure in &failures {
         println!("{failure}");
     }

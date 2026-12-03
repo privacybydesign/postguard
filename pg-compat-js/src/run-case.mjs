@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { childFailures } from './failures.mjs';
+import { childFailures, refusalFailures } from './failures.mjs';
 
 const CASE_RUNNER = fileURLToPath(new URL('../bin/pg-compat-case.mjs', import.meta.url));
 
@@ -21,6 +21,31 @@ const CASE_RUNNER = fileURLToPath(new URL('../bin/pg-compat-case.mjs', import.me
  * @returns {string[]} one message per failure, empty when the case opened
  */
 export function runCase(dir, readerId, caseName) {
+  return childFailures(`${readerId}: ${caseName}`, spawnCase(dir, readerId, caseName));
+}
+
+/**
+ * Open one case the reader must refuse in a child process, and turn its outcome
+ * into failure messages.
+ *
+ * Same child as `runCase`; it works out from the manifest that this case is one
+ * to refuse. What differs is how the parent reads the result: see
+ * `refusalFailures`, which keeps a dead reader apart from a clean refusal.
+ *
+ * @param {string} dir artifact directory
+ * @param {string} readerId `<package>@<version>`
+ * @param {object} kase case from the manifest
+ * @returns {string[]} one message per failure, empty when it was refused cleanly
+ */
+export function runRefusalCase(dir, readerId, kase) {
+  return refusalFailures(
+    `${readerId}: ${kase.name}`,
+    spawnCase(dir, readerId, kase.name),
+    kase.recipients.map((r) => r.id),
+  );
+}
+
+function spawnCase(dir, readerId, caseName) {
   const result = spawnSync(process.execPath, [CASE_RUNNER, dir, readerId, caseName], {
     encoding: 'utf8',
     // A reader that tries to allocate gigabytes on a shifted header should die
@@ -28,10 +53,10 @@ export function runCase(dir, readerId, caseName) {
     timeout: 300_000,
   });
 
-  return childFailures(`${readerId}: ${caseName}`, {
+  return {
     status: result.status,
     signal: result.signal,
     stdout: result.stdout ?? '',
     stderr: result.stderr ?? '',
-  });
+  };
 }

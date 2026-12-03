@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 
+import { REFUSED_CLEANLY, expectation, judgeRefusal } from '../src/expectation.mjs';
 import {
   childFailures,
   describePlaintextMismatch,
   describePolicyMismatch,
+  refusalFailures,
   stderrTail,
 } from '../src/failures.mjs';
 
@@ -132,4 +134,114 @@ test('a leaked pkg stub does not hold the case process open', async () => {
 
   assert.equal(result.signal, null, 'the child was killed — a leaked stub is holding the loop open');
   assert.equal(result.status, 0, result.stderr);
+});
+
+const RECIPIENTS = ['alice', 'bob'];
+const VERSION_ERROR = new Error('wrong version, expected: 2, found: 3');
+
+test('a newer format is a version refusal, and the manifest refusal is for its readers', () => {
+  const kase = { wireVersion: 3, refusal: 'UnknownCriticalExtension' };
+  assert.deepEqual(expectation({ wireVersion: 2 }, kase), {
+    kind: 'refuseVersion',
+    expected: 2,
+    found: 3,
+  });
+  assert.deepEqual(expectation({ wireVersion: 3 }, kase), {
+    kind: 'refuse',
+    error: 'UnknownCriticalExtension',
+  });
+  assert.deepEqual(expectation({ wireVersion: 3 }, { wireVersion: 3, refusal: null }), {
+    kind: 'open',
+  });
+});
+
+test('a version error naming both versions is a clean refusal', () => {
+  const want = { kind: 'refuseVersion', expected: 2, found: 3 };
+  const verdict = judgeRefusal('@e4a/pg-wasm@0.6.1: format3-mem/alice', want, {
+    error: VERSION_ERROR,
+  });
+  assert.ok('ok' in verdict, JSON.stringify(verdict));
+  assert.ok(
+    verdict.ok.startsWith(`@e4a/pg-wasm@0.6.1: format3-mem/alice: ${REFUSED_CLEANLY}`),
+    verdict.ok,
+  );
+});
+
+test('a refusal with any other error is a failure', () => {
+  // "Did not open" is not the assertion: another error, or a version error about
+  // another version, stopped the reader somewhere the format did not.
+  const want = { kind: 'refuseVersion', expected: 2, found: 3 };
+  for (const error of [
+    new Error('the bytestream does not start with the expected prelude'),
+    new Error('wrong version, expected: 2, found: 4'),
+    new RangeError('Array buffer allocation failed'),
+    'a thrown string',
+  ]) {
+    const verdict = judgeRefusal('x', want, { error });
+    assert.ok('fail' in verdict, `${error}: ${JSON.stringify(verdict)}`);
+  }
+});
+
+test('a container that opens is not a refusal', () => {
+  const want = { kind: 'refuseVersion', expected: 2, found: 3 };
+  const verdict = judgeRefusal('x', want, { opened: true });
+  assert.match(verdict.fail, /opened, where it must be refused/);
+});
+
+test('a named refusal the harness cannot recognise says so', () => {
+  const want = { kind: 'refuse', error: 'SomethingNew' };
+  const verdict = judgeRefusal('x', want, { error: new Error('something new') });
+  assert.match(verdict.fail, /cannot recognise from a JS reader yet/);
+
+  const known = { kind: 'refuse', error: 'UnknownCriticalExtension' };
+  assert.ok(
+    'ok' in judgeRefusal('x', known, { error: new Error('unknown critical header extension: 0xffff') }),
+  );
+});
+
+test('an aborting reader is not a clean refusal', () => {
+  // The distinction #341 is about. A reader that dies on a newer format did not
+  // refuse it, and the run must say so rather than count a dead child as one
+  // more case that did not open.
+  const out = run("echo 'memory allocation of 21474836480 bytes failed' >&2; kill -ABRT $$");
+  const failures = refusalFailures('@e4a/pg-wasm@0.6.1: format3-mem', out, RECIPIENTS);
+
+  assert.equal(failures.length, 1, JSON.stringify(failures));
+  assert.ok(
+    failures[0].startsWith(
+      '@e4a/pg-wasm@0.6.1: format3-mem: reader died on SIGABRT instead of refusing the ' +
+        'container with a typed error',
+    ),
+    failures[0],
+  );
+  assert.ok(failures[0].endsWith('memory allocation of 21474836480 bytes failed'), failures[0]);
+});
+
+test('a refusal confirmed for every recipient passes', () => {
+  const out = run(
+    `echo '@e4a/pg-wasm@0.6.1: format3-mem/alice: ${REFUSED_CLEANLY}: wrong version'; ` +
+      `echo '@e4a/pg-wasm@0.6.1: format3-mem/bob: ${REFUSED_CLEANLY}: wrong version'`,
+  );
+  assert.deepEqual(refusalFailures('@e4a/pg-wasm@0.6.1: format3-mem', out, RECIPIENTS), []);
+});
+
+test('a silent success is not a refusal', () => {
+  // Exit 0 is also what a child that never handed the bytes to a reader looks
+  // like, so a refusal needs its confirmation, per recipient.
+  const out = run(`echo '@e4a/pg-wasm@0.6.1: format3-mem/alice: ${REFUSED_CLEANLY}: wrong version'`);
+  assert.deepEqual(refusalFailures('@e4a/pg-wasm@0.6.1: format3-mem', out, RECIPIENTS), [
+    '@e4a/pg-wasm@0.6.1: format3-mem/bob: the reader exited 0 without reporting that it ' +
+      'refused the container',
+  ]);
+  assert.equal(refusalFailures('x', run('exit 0'), RECIPIENTS).length, 2);
+});
+
+test('a partly refused case reports only its failures', () => {
+  const out = run(
+    `echo '@e4a/pg-wasm@0.6.1: format3-mem/alice: ${REFUSED_CLEANLY}: wrong version'; ` +
+      "echo '@e4a/pg-wasm@0.6.1: format3-mem/bob: opened, where it must be refused'; exit 1",
+  );
+  assert.deepEqual(refusalFailures('@e4a/pg-wasm@0.6.1: format3-mem', out, RECIPIENTS), [
+    '@e4a/pg-wasm@0.6.1: format3-mem/bob: opened, where it must be refused',
+  ]);
 });
