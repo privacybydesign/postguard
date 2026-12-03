@@ -166,10 +166,10 @@ Release-plz automation.
   signing policy is caller-chosen even for a genuine sender: `Policy::derive`
   canonicalizes before deriving the signer's identity, so one signing key for
   `bob@example.com` verifies a container storing `Bob@Example.COM` too, and the
-  `Unsealer` hands the raw spelling back as `pub_id`. pg-core's `Sealer` does
-  canonicalize the policy before writing it, but that is the honest client's
-  courtesy, not a gate — a client that skips it produces a container that
-  verifies just the same. `state.sender` is deliberately left raw: it is the
+  `Unsealer` hands the raw spelling back as `claimed_sender`. pg-core's `Sealer`
+  does canonicalize the policy before writing it, but that is the honest
+  client's courtesy, not a gate — a client that skips it produces a container
+  that verifies just the same. `state.sender` is deliberately left raw: it is the
   confirmation-mail recipient, a different concern. It is no longer the
   `Reply-To` — see the notification-email bullet below.
 - **The uploader is not the sender until they prove it** (postguard#364).
@@ -186,9 +186,10 @@ Release-plz automation.
   answering another. Nothing here refuses an upload — absent, malformed and
   wrong proofs are all `Unproven` — because the rollout policy is a separate
   ticket and rejecting would break every client without the header. The claim is
-  read off `pub_id.canonical()`, not off the container's spellings: `derive_ibs`
-  canonicalizes before the signature is checked, so the canonical values are the
-  ones the proof actually pinned, and the raw spelling stays in `state.sender`.
+  read off `claimed_sender.canonical()`, not off the container's spellings:
+  `derive_ibs` canonicalizes before the signature is checked, so the canonical
+  values are the ones the proof actually pinned, and the raw spelling stays in
+  `state.sender`.
   **Finalize completes once.** `FileState::finalized_at` is set, and persisted,
   after the notification has gone out and the upload has been charged to the
   rolling limit. A client retrying after a lost response reaches
