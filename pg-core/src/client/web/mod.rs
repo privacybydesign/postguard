@@ -46,7 +46,6 @@ use alloc::vec::Vec;
 pub struct SealerMemoryConfig {
     key: [u8; KEY_SIZE],
     nonce: [u8; IV_SIZE],
-    version: u16,
 }
 
 /// In-memory configuration for an [`Unsealer`].
@@ -118,36 +117,9 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
             header,
             pub_sign_key: crate::client::canonical_signing_key(pub_sign_key),
             priv_sign_key: None,
-            config: SealerMemoryConfig {
-                key,
-                nonce,
-                version: VERSION_2,
-            },
+            version: VERSION_2,
+            config: SealerMemoryConfig { key, nonce },
         })
-    }
-
-    /// Choose the container format to write: [`VERSION_2`], the default, or [`VERSION_3`].
-    ///
-    /// Format 3 authenticates the preamble and the header-signature block as well (see
-    /// [`VERSION_3`]). Only readers from the release that introduced it open it, so opt in only
-    /// when every recipient's reader is that recent.
-    ///
-    /// Errors on a version this sealer cannot write.
-    pub fn with_version(mut self, version: u16) -> Result<Self, Error> {
-        self.config.version = memory::writable_version(version)?;
-        Ok(self)
-    }
-
-    /// Adds a format-3 header extension. Test-only.
-    ///
-    /// No extension identifier is allocated yet, so there is nothing a caller could write
-    /// legitimately, and a public writer would let callers claim identifiers pg-core has yet to
-    /// allocate. It exists so readers can be tested against extensions a real sealer wrote.
-    #[cfg(feature = "test")]
-    #[doc(hidden)]
-    pub fn with_extension(mut self, id: u16, data: Vec<u8>) -> Self {
-        self.header.extensions.insert(id, data);
-        self
     }
 
     /// Seals the entire payload.
@@ -156,12 +128,12 @@ impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
             size: message.byte_length(),
         });
 
-        let memory::SealPrefix {
+        let framing::SealPrefix {
             mut out,
             aad_len,
             signer,
-        } = memory::seal_prefix(
-            self.config.version,
+        } = framing::seal_prefix(
+            self.version,
             &self.header,
             &self.pub_sign_key,
             self.rng,
@@ -203,17 +175,18 @@ impl Unsealer<Uint8Array, UnsealerMemoryConfig> {
     /// Opens format 2 and format 3, dispatching on the version in the preamble.
     pub fn new(input: &Uint8Array, vk: &VerifyingKey) -> Result<Self, Error> {
         let b = input.to_vec();
-        let prefix = memory::open_prefix(&b, vk)?;
+        let prefix = framing::open_prefix(&b, vk)?;
+        let message_len = memory_mode_checked(&prefix.header)?;
 
         Ok(Self {
             version: prefix.version,
             header: prefix.header,
             pub_id: prefix.pub_id,
-            r: Uint8Array::from(prefix.ct),
+            r: Uint8Array::from(prefix.payload),
             verifier: prefix.verifier,
             vk: vk.clone(),
             config: UnsealerMemoryConfig {
-                message_len: prefix.message_len,
+                message_len,
                 aad: prefix.aad.to_vec(),
             },
         })
