@@ -49,6 +49,12 @@ pub enum Error {
     KEM,
     /// The identity-based signature did not verify.
     IncorrectSignature,
+    /// The ciphersuite identifier in a format-3 preamble is reserved (`0`) or not one this
+    /// version knows.
+    SuiteNotSupported(u16),
+    /// A format-3 header carries a critical extension this version does not know, so the
+    /// container must not be opened.
+    UnknownCriticalExtension(u16),
     /// Opaque asynchronous IO error from the futures crate.
     #[cfg(feature = "stream")]
     FuturesIO(FuturesIOError),
@@ -78,6 +84,10 @@ impl core::fmt::Display for Error {
             Self::ModeNotSupported(m) => write!(f, "mode is not supported: {m:?}"),
             Self::KEM => write!(f, "KEM error"),
             Self::IncorrectSignature => write!(f, "incorrect signature"),
+            Self::SuiteNotSupported(s) => write!(f, "ciphersuite is not supported: {s}"),
+            Self::UnknownCriticalExtension(id) => {
+                write!(f, "unknown critical header extension: {id:#06x}")
+            }
             #[cfg(feature = "stream")]
             Self::FuturesIO(e) => write!(f, "futures IO error: {e}"),
             #[cfg(feature = "web")]
