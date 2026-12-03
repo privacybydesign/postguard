@@ -5,6 +5,7 @@
 //! so the recipient list and the signed sender identity are checked too — those
 //! are what a consumer acts on once the container opens.
 
+import { judgeRefusal } from './expectation.mjs';
 import { describePlaintextMismatch, describePolicyMismatch } from './failures.mjs';
 import { readArtifact } from './manifest.mjs';
 
@@ -52,6 +53,61 @@ export async function verifyCase(reader, dir, manifest, kase) {
   }
 
   return failures;
+}
+
+/**
+ * Try one case the reader must refuse, for every recipient it was sealed for,
+ * and judge each attempt against `want` (see `expectation.mjs`).
+ *
+ * Each recipient goes through the same `open()` as a case that must open, so
+ * the reader is driven down the path a consumer takes, and a reader that let
+ * the container through says it opened rather than only that it parsed.
+ *
+ * @param {object} reader from `readers.mjs`
+ * @param {string} dir artifact directory
+ * @param {object} manifest
+ * @param {object} kase the case to refuse
+ * @param {object} want from `expectation()`
+ * @returns {Promise<{confirmed: string[], failures: string[]}>}
+ */
+export async function verifyRefusal(reader, dir, manifest, kase, want) {
+  const confirmed = [];
+  const failures = [];
+  const artifacts = await loadArtifacts(dir, manifest, kase);
+
+  let handle;
+  try {
+    handle = await reader.load(artifacts);
+  } catch (e) {
+    return { confirmed, failures: [`${reader.id}: load: ${e.message}`] };
+  }
+
+  try {
+    for (const recipient of kase.recipients) {
+      const label = `${reader.id}: ${kase.name}/${recipient.id}`;
+      let attempt;
+      try {
+        await reader.open(handle, {
+          mode: kase.mode,
+          ciphertext: artifacts.ciphertext,
+          verifyingKey: artifacts.verifyingKeyValue,
+          recipientId: recipient.id,
+          usk: artifacts.uskValues[recipient.id],
+        });
+        attempt = { opened: true };
+      } catch (error) {
+        attempt = { error };
+      }
+
+      const verdict = judgeRefusal(label, want, attempt);
+      if ('ok' in verdict) confirmed.push(verdict.ok);
+      else failures.push(verdict.fail);
+    }
+  } finally {
+    await reader.unload?.(handle);
+  }
+
+  return { confirmed, failures };
 }
 
 function checkOpened(label, opened, want, manifest, kase, reader) {

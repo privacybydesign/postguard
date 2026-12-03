@@ -5,16 +5,22 @@
 //! node bin/pg-compat-case.mjs <artifacts-dir> <reader-id> <case-name>
 //! ```
 //!
-//! Prints one line per failure and exits 1; exits 0 when the case opens. The
-//! gate (`test/wire-compat.test.mjs`) runs one of these per reader and case, for
-//! the same reason the Rust half does: a reader handed a shifted header can read
-//! a garbage length prefix and try to allocate gigabytes, which takes the whole
+//! For a case the reader must open, it prints one line per failure and exits 1,
+//! or exits 0 when the case opens. For a case the reader must refuse (one in a
+//! container format the reader predates), it prints one `refused cleanly` line
+//! per recipient and exits 0 when every recipient was refused the way
+//! `src/expectation.mjs` requires, or prints the failures and exits 1. The gate
+//! (`test/wire-compat.test.mjs`) runs one of these per reader and case, for the
+//! same reason the Rust half does: a reader handed a shifted header can read a
+//! garbage length prefix and try to allocate gigabytes, which takes the whole
 //! process down rather than returning an error. One process per case means one
-//! dead reader costs its own case and the run still reports the others.
+//! dead reader costs its own case, the run still reports the others, and a dead
+//! reader is never mistaken for one that refused.
 
+import { expectation } from '../src/expectation.mjs';
 import { findCase, readManifest } from '../src/manifest.mjs';
 import { reader } from '../src/readers.mjs';
-import { verifyCase } from '../src/verify.mjs';
+import { verifyCase, verifyRefusal } from '../src/verify.mjs';
 
 const USAGE = 'usage: pg-compat-case <artifacts-dir> <reader-id> <case-name>';
 
@@ -42,18 +48,6 @@ async function main() {
     return 2;
   }
 
-  // The gate checks this once per reader before it spawns anything, so this is
-  // for hand-runs. Without it a container version bump reaches the reader as
-  // shifted bytes, which is the allocation abort rather than a message.
-  if (manifest.wireVersion !== selected.wireVersion) {
-    process.stdout.write(
-      `${selected.id}: sample set claims wire version ${manifest.wireVersion}, ` +
-        `this reader speaks ` +
-        `${selected.wireVersion}\n`,
-    );
-    return 1;
-  }
-
   if (Object.hasOwn(selected.cannotOpen, kase.mode)) {
     process.stderr.write(
       `${selected.id} cannot open a ${kase.mode}-mode case: ${selected.cannotOpen[kase.mode]}\n`,
@@ -67,13 +61,20 @@ async function main() {
   // handler it exits 1 with an empty stdout, and `childFailures` then keeps the
   // last stderr line that is not a stack frame: the version banner, with the
   // path and the errno gone.
+  const want = expectation(selected, kase);
+  let confirmed = [];
   let failures;
   try {
-    failures = await verifyCase(selected, dir, manifest, kase);
+    if (want.kind === 'open') {
+      failures = await verifyCase(selected, dir, manifest, kase);
+    } else {
+      ({ confirmed, failures } = await verifyRefusal(selected, dir, manifest, kase, want));
+    }
   } catch (e) {
     failures = [`${selected.id}: ${kase.name}: ${e.message}`];
   }
 
+  for (const line of confirmed) process.stdout.write(`${line}\n`);
   for (const failure of failures) process.stdout.write(`${failure}\n`);
   return failures.length === 0 ? 0 : 1;
 }

@@ -15,7 +15,7 @@
 //! id                       `<package>@<version>`, used in failure messages
 //! package, version         as published on npm
 //! specifier                the npm alias it is installed under
-//! wireVersion              the container version this reader speaks
+//! wireVersion              the container format this reader speaks
 //! cannotOpen               mode -> why this reader cannot open it
 //! privateSignatureVisible  does it surface the private signing policy at all
 //! load(artifacts)          prepare once per case process -> handle
@@ -35,9 +35,10 @@ import { pgWasmReader } from './readers/pg-wasm.mjs';
  *
  * `wireVersion` is declared rather than read from the package: unlike the Rust
  * half, which imports the published crate's own `VERSION_V3`, nothing on the JS
- * side exports the constant. Bump it here for a reader that speaks a different
- * container version, so the mismatch is reported once per reader instead of as
- * an unreadable container per case.
+ * side exports the constant. It decides what the reader is held to for each
+ * case (`expectation.mjs`): open the cases in this format, refuse every other
+ * one with a version error. Set it on an entry for a reader that speaks another
+ * format; one that speaks two needs it widened to a list.
  *
  * @returns {object[]}
  */

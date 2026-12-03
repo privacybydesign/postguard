@@ -1,14 +1,16 @@
 //! Seals the deterministic wire-compat sample set with HEAD (issue #260).
 //!
 //! ```text
-//! cargo run -p pg-core --features stream --example seal-samples -- <out-dir>
+//! cargo run -p pg-core --features stream,test --example seal-samples -- <out-dir>
 //! ```
 //!
 //! The output is the input of the reader half of the bidirectional wire-compat
 //! gate (#251): `pg-compat` opens it with published `pg-core` from crates.io,
 //! and the Node job in #261 opens it with published `@e4a/pg-wasm` and
-//! `@e4a/pg-js`. If HEAD sealed something those readers cannot open, the wire
-//! change was not additive.
+//! `@e4a/pg-js`. If HEAD sealed a format-2 container those readers cannot
+//! open, the wire change was not additive. The format-3 containers in the set
+//! are ones those readers predate, and they must refuse them with a version
+//! error rather than abort (#341).
 //!
 //! The artifact layout is documented in `pg-compat/README.md`; the set itself
 //! lives in `sample_set.rs`.

@@ -30,6 +30,6 @@ failing turns it red.
   artifacts" section is the guarantee this protects).
 
 Run the gate locally before pushing a wire-surface change:
-`cargo run -p pg-core --features stream --example seal-samples -- <dir>`,
+`cargo run -p pg-core --features stream,test --example seal-samples -- <dir>`,
 then follow `pg-compat/README.md` and `pg-compat-js`'s test setup to open the
 result with the pinned readers.

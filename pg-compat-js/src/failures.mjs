@@ -4,6 +4,8 @@
 //! a dead child means, what a corrupted plaintext looks like — are unit-tested
 //! without a sample set or a published SDK in reach.
 
+import { REFUSED_CLEANLY } from './expectation.mjs';
+
 /**
  * Interpret a finished `pg-compat-case` run.
  *
@@ -20,16 +22,55 @@
 export function childFailures(label, result) {
   if (result.status === 0) return [];
 
-  const reported = result.stdout
+  const reported = stdoutLines(result);
+  if (reported.length > 0) return reported;
+
+  return [died(label, result, 'before it could report')];
+}
+
+/**
+ * Interpret a finished `pg-compat-case` run for a case the reader must refuse,
+ * keeping apart the three things "it did not open" can mean.
+ *
+ * - The reader refused it cleanly: exit 0, and a `REFUSED_CLEANLY` line for
+ *   every recipient. Only this passes.
+ * - The reader died: a signal, or a non-zero exit with nothing reported. That
+ *   is the allocation abort a shifted header causes, and an abort is not a
+ *   refusal however much it looks like "did not open" from outside.
+ * - The reader opened it, or refused it with the wrong error: the child says
+ *   which, and exits 1.
+ *
+ * @param {string} label `<reader>: <case>`
+ * @param {{status: number|null, signal: string|null, stdout: string, stderr: string}} result
+ * @param {string[]} recipientIds every recipient the case was sealed for
+ * @returns {string[]} one message per failure, empty when it was refused cleanly
+ */
+export function refusalFailures(label, result, recipientIds) {
+  const reported = stdoutLines(result);
+
+  if (result.status !== 0) {
+    const failures = reported.filter((line) => !line.includes(REFUSED_CLEANLY));
+    if (failures.length > 0) return failures;
+    return [died(label, result, 'instead of refusing the container with a typed error')];
+  }
+
+  // Exit 0 without the lines is a child that never handed the bytes to the
+  // reader, which must not read as a refusal either.
+  return recipientIds
+    .filter((id) => !reported.some((line) => line.startsWith(`${label}/${id}: ${REFUSED_CLEANLY}`)))
+    .map((id) => `${label}/${id}: the reader exited 0 without reporting that it refused the container`);
+}
+
+function stdoutLines(result) {
+  return result.stdout
     .split('\n')
     .map((line) => line.trimEnd())
     .filter((line) => line !== '');
-  if (reported.length > 0) return reported;
+}
 
-  return [
-    `${label}: reader ${exitDescription(result)} before it could report` +
-      stderrTail(result.stderr),
-  ];
+/** A child that ended without saying anything useful on stdout. */
+function died(label, result, what) {
+  return `${label}: reader ${exitDescription(result)} ${what}${stderrTail(result.stderr)}`;
 }
 
 /**

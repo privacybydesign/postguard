@@ -78,9 +78,15 @@ detection leg added later inherits the same rule, and the set only grows
 
 Enforcement today: `pg-core/tests/wire_format.rs` opens the committed golden
 fixtures under `pg-core/testdata/wire-format-v3/` on every
-`cargo test -p pg-core --features test,rust,stream`. Planned: the append-only
-corpus in [postguard-e2e#19], one artifact per readable container format and
-envelope tier, tested in both directions.
+`cargo test -p pg-core --features test,rust,stream`. It does the same for the
+format-3 vectors under `pg-core/testdata/format-3/` ([#341]), and requires the
+one carrying an unknown critical extension to be refused, so the format-3
+reader is held in place before the first release that carries it. A
+published reader handed a container in a format it predates has to fail with
+`Error::IncorrectVersion`, the typed error this section promises, and the
+`wire-compat` gate under Reader list asserts that it does. Planned: the
+append-only corpus in [postguard-e2e#19], one artifact per readable container
+format and envelope tier, tested in both directions.
 
 ## SDK support windows
 
@@ -141,6 +147,11 @@ Live consumers of this list, both in `.github/workflows/build.yml`:
 - `wire-compat-rust` ([#260]): seals with HEAD and opens with the pinned
   published `pg-core`
 - `wire-compat-js` ([#261]): opens the same bytes with the published npm readers
+
+Both also hand every reader the format-3 containers in the same set, which it
+predates, and require a version error from it ([#341]). Each case runs in its
+own child process, so a reader that aborts on the bytes is reported as an
+abort and never counted as a refusal.
 
 Neither is a required check on its own. [#262] replaced the two per-language
 contexts with the single `wire-compat` job, whose display name **`Wire compat`**
@@ -230,6 +241,7 @@ Skipping step 2 is how you break the consumers you cannot see.
 [#262]: https://github.com/privacybydesign/postguard/issues/262
 [#268]: https://github.com/privacybydesign/postguard/issues/268
 [#272]: https://github.com/privacybydesign/postguard/issues/272
+[#341]: https://github.com/privacybydesign/postguard/issues/341
 [postguard-js]: https://github.com/privacybydesign/postguard-js
 [postguard-js#131]: https://github.com/privacybydesign/postguard-js/issues/131
 [postguard-e2e]: https://github.com/privacybydesign/postguard-e2e
