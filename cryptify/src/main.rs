@@ -978,9 +978,9 @@ impl<'r> FromRequest<'r> for FinalizeHeaders {
 /// caller-chosen even when the sender is entirely genuine. `Policy::derive`
 /// canonicalizes before it derives the signer's identity (postguard#250), so
 /// one signing key for `bob@example.com` also verifies a container storing
-/// `Bob@Example.COM`, and the raw spelling is what reaches us as `pub_id`.
-/// Canonicalizing here is what keeps those spellings in one bucket instead of
-/// minting a fresh 14-day quota per capitalization.
+/// `Bob@Example.COM`, and the raw spelling is what reaches us as
+/// `claimed_sender`. Canonicalizing here is what keeps those spellings in one
+/// bucket instead of minting a fresh 14-day quota per capitalization.
 ///
 /// The sender arm is further namespaced by what stood behind the key
 /// (postguard#402). On the default tier the ledger is addressed by a value
@@ -1057,7 +1057,7 @@ fn decode_proof(header: &str) -> Option<pg_core::ibs::gg::Signature> {
 /// client that has not shipped the header.
 fn sender_claim(
     vk: &VerifyingKey,
-    pub_id: &Policy,
+    claimed_sender: &Policy,
     uuid: &str,
     challenge: Option<&str>,
     proof: Option<&str>,
@@ -1084,7 +1084,7 @@ fn sender_claim(
         return SenderClaim::Unproven;
     };
 
-    if !pg_core::challenge::verify_challenge(vk, pub_id, uuid, &challenge, &sig) {
+    if !pg_core::challenge::verify_challenge(vk, claimed_sender, uuid, &challenge, &sig) {
         log::info!(
             "finalize of {uuid} presented a proof that does not verify under the sender identity \
              its container claims"
@@ -1096,7 +1096,7 @@ fn sender_claim(
     // container carries: canonicalizing is what `derive_ibs` did before the
     // signature was checked, so this is the identity the proof pinned. See
     // `SenderClaim`.
-    let proven = pub_id.canonical();
+    let proven = claimed_sender.canonical();
     let Some(email) = proven
         .con
         .iter()
@@ -1172,19 +1172,19 @@ async fn upload_finalize(
 
     // The whole signing policy, not just its attributes: it is also what the
     // uploader's proof is verified against.
-    let pub_id = Unsealer::<_, UnsealerStreamConfig>::new(&mut file, &vk.public_key)
+    let claimed_sender = Unsealer::<_, UnsealerStreamConfig>::new(&mut file, &vk.public_key)
         .await
         .map_err(|e| {
             log::error!("could not read postguard file during finalize: {}", e);
             Error::InternalServerError(Some(GENERIC_INTERNAL_ERROR_MSG.to_owned()))
         })?
-        .pub_id;
+        .claimed_sender;
 
     // The attribute type carrying the sender's email is configurable
     // (postguard#236): test environments use a test-scheme type since pbdf
     // credentials cannot be issued outside production.
     let email_attribute = config.email_attribute();
-    let sender = pub_id
+    let sender = claimed_sender
         .con
         .iter()
         .find(|x| x.atype == email_attribute)
@@ -1197,7 +1197,7 @@ async fn upload_finalize(
         .value
         .clone();
 
-    let sender_attributes: Vec<(String, String)> = pub_id
+    let sender_attributes: Vec<(String, String)> = claimed_sender
         .con
         .iter()
         .filter(|x| x.atype != email_attribute)
@@ -1213,7 +1213,7 @@ async fn upload_finalize(
 
     let claim = sender_claim(
         &vk.public_key,
-        &pub_id,
+        &claimed_sender,
         uuid,
         state.challenge.as_deref(),
         headers.proof.as_deref(),
@@ -4359,8 +4359,8 @@ mod integration {
     /// verifies the header signature against the identity *derived* from that
     /// policy, and `Policy::derive` canonicalizes, so a container storing any
     /// other spelling of the same address verifies just the same and hands
-    /// cryptify the raw spelling as `pub_id`. This produces what a client that
-    /// skips the courtesy uploads.
+    /// cryptify the raw spelling as `claimed_sender`. This produces what a
+    /// client that skips the courtesy uploads.
     ///
     /// The rewrite is a byte substitution confined to the header-signature
     /// block, so `replacement` must be as long as `original`: every length
@@ -4420,7 +4420,7 @@ mod integration {
         Unsealer::<_, UnsealerStreamConfig>::new(&mut cursor, &vk)
             .await
             .expect("the container must verify")
-            .pub_id
+            .claimed_sender
             .con
             .into_iter()
             .find(|a| a.atype == "pbdf.sidn-pbdf.email.email")

@@ -323,7 +323,7 @@ where
         Ok(Unsealer {
             version: opened.version,
             header: opened.header,
-            pub_id: opened.pub_id,
+            claimed_sender: opened.claimed_sender,
             verifier: opened.verifier,
             vk: vk.clone(),
             r,
@@ -369,7 +369,7 @@ where
 
         fn extract_policy(
             plain: Uint8Array,
-            pub_id: &Policy,
+            claimed_sender: &Policy,
         ) -> Result<(Option<(Policy, Identity)>, Uint8Array), Error> {
             if plain.byte_length() < POL_SIZE_SIZE as u32 {
                 return Err(Error::FormatViolation(alloc::string::String::from(
@@ -401,8 +401,8 @@ where
                 let sealed_pub_pol: Policy =
                     crate::bincode_compat::deserialize(&pol_bytes[read..])?;
 
-                if &sealed_pub_pol != pub_id {
-                    return Err(Error::IncorrectSignature.into());
+                if &sealed_pub_pol != claimed_sender {
+                    return Err(Error::SenderMismatch);
                 }
             }
 
@@ -440,7 +440,7 @@ where
                         decrypt(&key, &aead_nonce(nonce, counter, false), &aad, &buf).await?;
 
                     if counter == 0 {
-                        (pol_id, plain) = extract_policy(plain, &self.pub_id)?;
+                        (pol_id, plain) = extract_policy(plain, &self.claimed_sender)?;
                     }
 
                     if plain.byte_length() < SIG_BYTES as u32 {
@@ -484,7 +484,7 @@ where
         .await?;
 
         if counter == 0 {
-            (pol_id, final_plain) = extract_policy(final_plain, &self.pub_id)?;
+            (pol_id, final_plain) = extract_policy(final_plain, &self.claimed_sender)?;
         }
 
         if final_plain.byte_length() < SIG_BYTES as u32 {
@@ -517,14 +517,14 @@ where
         w.close().await?;
 
         let private_id = pol_id.unwrap().0;
-        let private = if self.pub_id == private_id {
+        let private = if self.claimed_sender == private_id {
             None
         } else {
             Some(private_id)
         };
 
         Ok(VerificationResult {
-            public: self.pub_id.clone(),
+            public: self.claimed_sender.clone(),
             private,
         })
     }
