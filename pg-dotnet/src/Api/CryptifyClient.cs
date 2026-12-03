@@ -12,11 +12,13 @@ internal class CryptifyClient
 
     private readonly HttpClient _http;
     private readonly string _cryptifyUrl;
+    private readonly string _apiKey;
 
-    public CryptifyClient(HttpClient http, string cryptifyUrl)
+    public CryptifyClient(HttpClient http, string cryptifyUrl, string apiKey)
     {
         _http = http;
         _cryptifyUrl = cryptifyUrl.TrimEnd('/');
+        _apiKey = apiKey;
     }
 
     public async Task<string> UploadAsync(
@@ -64,13 +66,11 @@ internal class CryptifyClient
             notifyRecipients = notify?.Recipients ?? false,
         };
 
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{_cryptifyUrl}/fileupload/init")
-        {
-            Content = new StringContent(
-                JsonSerializer.Serialize(body),
-                Encoding.UTF8,
-                "application/json")
-        };
+        var request = NewRequest(HttpMethod.Post, $"{_cryptifyUrl}/fileupload/init");
+        request.Content = new StringContent(
+            JsonSerializer.Serialize(body),
+            Encoding.UTF8,
+            "application/json");
 
         var response = await _http.SendAsync(request, ct);
         await response.EnsureSuccessAsync();
@@ -89,10 +89,8 @@ internal class CryptifyClient
     private async Task<string> StoreChunkAsync(
         string uuid, string token, byte[] data, int offset, int end, CancellationToken ct)
     {
-        var request = new HttpRequestMessage(HttpMethod.Put, $"{_cryptifyUrl}/fileupload/{uuid}")
-        {
-            Content = new ByteArrayContent(data, offset, end - offset)
-        };
+        var request = NewRequest(HttpMethod.Put, $"{_cryptifyUrl}/fileupload/{uuid}");
+        request.Content = new ByteArrayContent(data, offset, end - offset);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         // Cryptify takes the chunk length to be `end - start`, so the range end is
         // EXCLUSIVE here, not RFC 9110's inclusive last byte (cryptify/CLAUDE.md,
@@ -112,15 +110,29 @@ internal class CryptifyClient
     private async Task FinalizeUploadAsync(
         string uuid, string token, int totalSize, CancellationToken ct)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{_cryptifyUrl}/fileupload/finalize/{uuid}")
-        {
-            Content = new ByteArrayContent([])
-        };
+        var request = NewRequest(HttpMethod.Post, $"{_cryptifyUrl}/fileupload/finalize/{uuid}");
+        request.Content = new ByteArrayContent([]);
         request.Content.Headers.Add("Content-Range", $"bytes */{totalSize}");
         request.Headers.TryAddWithoutValidation("cryptifytoken", token);
 
         var response = await _http.SendAsync(request, ct);
         await response.EnsureSuccessAsync();
+    }
+
+    /// <summary>
+    /// A request to Cryptify carrying the sender's API key as
+    /// <c>Authorization: Bearer &lt;apiKey&gt;</c>, the header <c>@e4a/pg-js</c> sends
+    /// on the same three requests. Cryptify validates the key through the PKG and
+    /// accounts the upload under <c>api-key:&lt;tenant&gt;</c>, which only the key's
+    /// holder can reach. Without it the upload is charged to the sender address the
+    /// container claims, which anyone can claim. A key Cryptify cannot validate does
+    /// not fail the upload: it falls back to the default tier.
+    /// </summary>
+    private HttpRequestMessage NewRequest(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+        return request;
     }
 
     private static string? GetCryptifyToken(HttpResponseMessage response)
