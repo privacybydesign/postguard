@@ -10,6 +10,7 @@ public class CryptifyClientTests
 {
     private const string BaseUrl = "https://cryptify.postguard.eu";
     private const int ChunkSize = 1024 * 1024; // mirrors CryptifyClient.ChunkSize
+    private const string ApiKey = "PG-test-key";
 
     private static readonly Dictionary<string, string> InitToken =
         new() { ["cryptifytoken"] = "token-0" };
@@ -20,7 +21,7 @@ public class CryptifyClientTests
     private static (CryptifyClient Client, RecordingHttpMessageHandler Handler) NewClient()
     {
         var handler = new RecordingHttpMessageHandler();
-        return (new CryptifyClient(new HttpClient(handler), BaseUrl), handler);
+        return (new CryptifyClient(new HttpClient(handler), BaseUrl, ApiKey), handler);
     }
 
     private static HttpResponseMessage TokenResponse(string token)
@@ -118,6 +119,29 @@ public class CryptifyClientTests
         Assert.Equal("token-0", handler.Requests[1].CryptifyToken); // first chunk uses init token
         Assert.Equal("token-1", handler.Requests[2].CryptifyToken); // second chunk uses chunk-1 token
         Assert.Equal("token-2", handler.Requests[3].CryptifyToken); // finalize uses last chunk token
+    }
+
+    [Fact]
+    public async Task ApiKey_IsSentAsBearerOnInitEveryChunkAndFinalize()
+    {
+        var (client, handler) = NewClient();
+        handler
+            .EnqueueJson("""{"uuid":"u"}""", headers: InitToken)
+            .Enqueue(TokenResponse("t1"))
+            .Enqueue(TokenResponse("t2"))
+            .Enqueue(TokenResponse("t3"));
+
+        // 1.5 chunks → init, two PUTs, finalize.
+        await client.UploadAsync(new byte[ChunkSize + 100], [Email("a@b.com")], notify: null);
+
+        // The header @e4a/pg-js sends on the same requests. Cryptify validates it
+        // through the PKG and accounts the upload under `api-key:<tenant>` rather
+        // than under the sender address the container claims (#403).
+        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal($"{BaseUrl}/fileupload/init", handler.Requests[0].Uri.ToString());
+        Assert.Equal(2, handler.Requests.Count(r => r.Method == HttpMethod.Put));
+        Assert.Contains("/fileupload/finalize/", handler.Requests[3].Uri.ToString());
+        Assert.All(handler.Requests, r => Assert.Equal($"Bearer {ApiKey}", r.Authorization));
     }
 
     [Fact]
@@ -234,7 +258,7 @@ public class CryptifyClientTests
             .EnqueueJson("""{"uuid":"u"}""", headers: InitToken)
             .Enqueue(TokenResponse("t1"))
             .Enqueue(TokenResponse("t2"));
-        var client = new CryptifyClient(new HttpClient(handler), BaseUrl + "/");
+        var client = new CryptifyClient(new HttpClient(handler), BaseUrl + "/", ApiKey);
 
         await client.UploadAsync(new byte[10], [Email("a@b.com")], notify: null);
 
