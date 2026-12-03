@@ -197,7 +197,9 @@ fn version(b: &[u8]) -> Result<u16, Error> {
 /// The length of the preamble `b` starts with, as its version says.
 ///
 /// `b` holds at least [`PREAMBLE_SIZE`] bytes, the shorter preamble. A streaming reader reads that
-/// much, asks this how long the preamble is, and then reads the rest.
+/// much, asks this how long the preamble is, and then reads the rest. Only the streaming readers
+/// call it, so it is compiled with them.
+#[cfg(feature = "stream")]
 pub(crate) fn preamble_len(b: &[u8]) -> Result<usize, Error> {
     match version(b)? {
         VERSION_2 => Ok(PREAMBLE_SIZE),
@@ -252,7 +254,7 @@ pub(crate) struct OpenPrefix<'a> {
 ///
 /// `b` starts at the preamble. An in-memory reader passes the whole container and gets the
 /// ciphertext back as `payload`. A streaming reader passes the prefix alone, which it reads with
-/// the help of [`preamble_len`] and [`read_preamble`], and gets an empty `payload`.
+/// the help of `preamble_len` and [`read_preamble`], and gets an empty `payload`.
 pub(crate) fn open_prefix<'a>(b: &'a [u8], vk: &VerifyingKey) -> Result<OpenPrefix<'a>, Error> {
     let preamble = read_preamble(b)?;
     let rest = &b[preamble.len()..];
