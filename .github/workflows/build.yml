@@ -382,7 +382,9 @@ jobs:
       # through the environment rather than interpolated into the script, so a
       # PR title cannot inject shell.
       #
-      # The title `!` is the only accepted declaration. A `BREAKING CHANGE:`
+      # The title `!` is the only declaration a pull request can make for
+      # itself. (One already made by a commit on its base counts too; the check
+      # step below hands the script the base for that.) A `BREAKING CHANGE:`
       # footer in the PR *body* is deliberately not accepted: this repo's
       # squash_merge_commit_message is COMMIT_MESSAGES, so the body never reaches
       # the squashed commit, and release-plz reads commits. Honouring a body-only

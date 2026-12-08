@@ -653,8 +653,10 @@ fn the_semver_gate_still_calls_the_script_this_repo_pins() {
          a break it did not make",
     );
 
-    // The `!` in the PR *title* is the only accepted declaration, and this is
-    // where that is enforced. A body-only `BREAKING CHANGE:` footer must never
+    // The `!` in the PR *title* is the only declaration a pull request can
+    // make for itself, and this is where that is enforced. (A `!` already on a
+    // commit of its base counts too; that is the SEMVER_BASE_REV assertion
+    // above.) A body-only `BREAKING CHANGE:` footer must never
     // be honoured: this repo squash-merges with COMMIT_MESSAGES, so the body
     // never reaches the commit release-plz reads, and a `fix(pg-core):` subject
     // would then cut a patch release of a break the gate had waved through.

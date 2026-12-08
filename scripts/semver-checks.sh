@@ -6,7 +6,7 @@
 # A breaking change to either surface fails this script unless the change is
 # declared as breaking. Versions in this repo are bumped by release-plz, not by
 # the PR that makes the change, so the declaration is the `!` in the
-# conventional-commit PR title, and only that: release-plz reads commit
+# conventional-commit PR title, and never a footer: release-plz reads commit
 # messages, and this repo squash-merges with squash_merge_commit_message =
 # COMMIT_MESSAGES, so a `BREAKING CHANGE:` footer written in the PR body never
 # reaches the commit release-plz reads. The footer is useful prose for the
