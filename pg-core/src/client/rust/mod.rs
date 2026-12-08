@@ -174,7 +174,7 @@ impl Unsealer<Vec<u8>, UnsealerMemoryConfig> {
         Ok(Self {
             version: prefix.version,
             header: prefix.header,
-            pub_id: prefix.pub_id,
+            claimed_sender: prefix.claimed_sender,
             r: prefix.payload.to_vec(),
             verifier: prefix.verifier,
             vk: vk.clone(),
@@ -226,8 +226,8 @@ impl Unsealer<Vec<u8>, UnsealerMemoryConfig> {
         if let Some(trailing) = plain.get(read..).filter(|t| !t.is_empty()) {
             let sealed_pub_pol: Policy = crate::bincode_compat::deserialize(trailing)?;
 
-            if sealed_pub_pol != self.pub_id {
-                return Err(Error::IncorrectSignature);
+            if sealed_pub_pol != self.claimed_sender {
+                return Err(Error::SenderMismatch);
             }
         }
 
@@ -243,7 +243,7 @@ impl Unsealer<Vec<u8>, UnsealerMemoryConfig> {
 
         debug_assert_eq!(self.config.message_len, msg.message.len());
 
-        let private = if self.pub_id == msg.sig.pol {
+        let private = if self.claimed_sender == msg.sig.pol {
             None
         } else {
             Some(msg.sig.pol)
@@ -252,7 +252,7 @@ impl Unsealer<Vec<u8>, UnsealerMemoryConfig> {
         Ok((
             msg.message,
             VerificationResult {
-                public: self.pub_id,
+                public: self.claimed_sender,
                 private,
             },
         ))
@@ -575,7 +575,8 @@ mod tests {
 
     /// Replacing the header signature with one made by another signing key over
     /// the same header bytes must be rejected: the AEAD-protected copy of the
-    /// public signing policy no longer matches the one the block claims.
+    /// public signing policy no longer matches the one the block claims, which
+    /// is reported as a sender mismatch rather than as a bad signature.
     #[test]
     fn test_unseal_rejects_swapped_header_signature() {
         let mut rng = rand::thread_rng();
@@ -589,13 +590,13 @@ mod tests {
         let unsealer = Unsealer::<_, UnsealerMemoryConfig>::new(swapped, &setup.ibs_pk)
             .expect("the swapped header signature still verifies — that is the attack");
         assert_eq!(
-            unsealer.pub_id, setup.policies[4],
+            unsealer.claimed_sender, setup.policies[4],
             "the container now claims the attacker as public sender"
         );
 
         match unsealer.unseal("Bob", &setup.usks[2]) {
-            Err(Error::IncorrectSignature) => {}
-            other => panic!("expected IncorrectSignature, got {:?}", other),
+            Err(Error::SenderMismatch) => {}
+            other => panic!("expected SenderMismatch, got {:?}", other),
         }
     }
 
@@ -892,7 +893,7 @@ mod tests {
 
         let unsealer = Unsealer::<_, UnsealerMemoryConfig>::new(swapped, &setup.ibs_pk)
             .expect("the swapped header signature still verifies — that is the attack");
-        assert_eq!(unsealer.pub_id, setup.policies[4]);
+        assert_eq!(unsealer.claimed_sender, setup.policies[4]);
 
         match unsealer.unseal("Bob", &setup.usks[2]) {
             Err(Error::Symmetric) => {}

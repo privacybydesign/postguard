@@ -14,7 +14,11 @@ use futures::io::Error as FuturesIOError;
 use wasm_bindgen::JsValue;
 
 /// An PostGuard error.
+///
+/// Variants can be added without a breaking release, so a `match` on this enum outside pg-core
+/// needs a wildcard arm.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The packet/bytestream does not start with the expected prelude.
     NotPostGuard,
@@ -49,6 +53,13 @@ pub enum Error {
     KEM,
     /// The identity-based signature did not verify.
     IncorrectSignature,
+    /// The sender policy claimed by the header-signature block disagrees with the copy the sealer
+    /// wrote inside the ciphertext, so the block was swapped after sealing.
+    ///
+    /// Both copies are checked only against the DEM key. This catches a party on the wire who
+    /// replaces the block with one made by another signing key. It does not catch a recipient,
+    /// who holds the DEM key and can rewrite the inner copy to match.
+    SenderMismatch,
     /// The ciphersuite identifier in a format-3 preamble is reserved (`0`) or not one this
     /// version knows.
     SuiteNotSupported(u16),
@@ -84,6 +95,10 @@ impl core::fmt::Display for Error {
             Self::ModeNotSupported(m) => write!(f, "mode is not supported: {m:?}"),
             Self::KEM => write!(f, "KEM error"),
             Self::IncorrectSignature => write!(f, "incorrect signature"),
+            Self::SenderMismatch => write!(
+                f,
+                "the sender claimed in the header does not match the sender sealed in the ciphertext"
+            ),
             Self::SuiteNotSupported(s) => write!(f, "ciphersuite is not supported: {s}"),
             Self::UnknownCriticalExtension(id) => {
                 write!(f, "unknown critical header extension: {id:#06x}")
