@@ -1,6 +1,6 @@
 [package]
 name = "cryptify"
-version = "0.2.0"
+version = "0.1.52"
 authors = ["David Venhoek <david@tweedegolf.com>"]
 edition = "2021"
 repository = "https://github.com/encryption4all/cryptify"
