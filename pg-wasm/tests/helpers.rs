@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::Rng;
 
 use wasm_bindgen::prelude::*;
 use wasm_streams::readable::sys::ReadableStream as RawReadableStream;
@@ -49,6 +49,6 @@ impl RecordingWritableStream {
 
 pub fn rand_vec(length: usize) -> Vec<u8> {
     let mut vec = vec![0u8; length];
-    rand::thread_rng().fill_bytes(&mut vec);
+    rand::rng().fill_bytes(&mut vec);
     vec
 }

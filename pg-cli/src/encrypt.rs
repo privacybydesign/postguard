@@ -24,7 +24,7 @@ fn now() -> Result<u64> {
 }
 
 pub async fn exec(enc_opts: EncOpts) -> Result<()> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let EncOpts {
         input,

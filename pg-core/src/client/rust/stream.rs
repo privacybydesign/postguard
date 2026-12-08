@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use futures::io::{AsyncRead, AsyncWrite};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::TryFutureExt;
-use rand::{CryptoRng, RngCore};
+use rand::CryptoRng;
 
 /// Configures an [`Sealer`] to process a payload stream.
 #[derive(Debug)]
@@ -42,7 +42,7 @@ impl UnsealerConfig for UnsealerStreamConfig {}
 impl crate::client::sealed::SealerConfig for SealerStreamConfig {}
 impl crate::client::sealed::UnsealerConfig for UnsealerStreamConfig {}
 
-impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
+impl<'r, Rng: rand::Rng + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
     /// Construct a new [`Sealer`] that can process streaming payloads.
     pub fn new(
         pk: &PublicKey<CGWKV>,
@@ -453,7 +453,7 @@ mod tests {
     use alloc::vec::Vec;
     use futures::{executor::block_on, io::AllowStdIo};
     use ibe::kem::cgw_kv::CGWKV;
-    use rand::{thread_rng, Rng, RngCore};
+    use rand::{Rng, RngExt};
     use std::io::Cursor;
     use tokio::io::AsyncReadExt;
 
@@ -469,7 +469,7 @@ mod tests {
     ];
 
     fn seal_helper(setup: &TestSetup, plain: &[u8]) -> Vec<u8> {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
 
         let mut input = AllowStdIo::new(Cursor::new(plain));
         let mut output = AllowStdIo::new(Vec::new());
@@ -497,7 +497,7 @@ mod tests {
         let mut output = AllowStdIo::new(Vec::new());
 
         // sometimes decrypt as Bob, sometimes decrypt as Charlie
-        let (id, usk_id) = if thread_rng().gen::<bool>() {
+        let (id, usk_id) = if rand::rng().random::<bool>() {
             ("Bob", setup.usks[2].clone())
         } else {
             ("Charlie", setup.usks[3].clone())
@@ -527,13 +527,13 @@ mod tests {
 
     fn rand_vec(length: usize) -> Vec<u8> {
         let mut vec = vec![0u8; length];
-        rand::thread_rng().fill_bytes(&mut vec);
+        rand::rng().fill_bytes(&mut vec);
         vec
     }
 
     #[test]
     fn test_reflection_seal_unsealer() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         for l in LENGTHS {
@@ -544,7 +544,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn test_corrupt_header() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let plain = rand_vec(100);
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn test_corrupt_payload() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let plain = rand_vec(100);
@@ -577,7 +577,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn test_corrupt_tag() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let plain = rand_vec(100);
@@ -596,7 +596,7 @@ mod tests {
         use tokio::fs::{File, OpenOptions};
         use tokio_util::compat::TokioAsyncReadCompatExt;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let signing_key = &setup.signing_keys[0];
@@ -667,7 +667,7 @@ mod tests {
     async fn test_cursor() -> Result<(), Error> {
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let signing_key = &setup.signing_keys[0];
@@ -695,7 +695,7 @@ mod tests {
     async fn test_stream_unseal_rejects_empty_input() {
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Empty reader must not panic — the preamble read should fail cleanly.
@@ -708,7 +708,7 @@ mod tests {
     async fn test_stream_unseal_rejects_truncated_preamble() {
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // A few bytes — enough to look like the start of a preamble but
@@ -722,7 +722,7 @@ mod tests {
     async fn test_stream_unseal_rejects_garbage_input() {
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // 4 KiB of zeros — the prelude check rejects this before any unchecked
@@ -736,7 +736,7 @@ mod tests {
     async fn test_stream_unseal_rejects_flipped_prelude() {
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let mut ct = seal_helper(&setup, b"SECRET DATA");
 
@@ -778,7 +778,7 @@ mod tests {
     fn swap_header_signature(
         ct: &[u8],
         attacker: &crate::artifacts::SigningKeyExt,
-        rng: &mut (impl rand::RngCore + rand::CryptoRng),
+        rng: &mut impl rand::CryptoRng,
     ) -> Vec<u8> {
         use crate::client::header::SignatureExt;
         use ibs::gg::Signer;
@@ -872,7 +872,7 @@ mod tests {
     /// a bad signature.
     #[test]
     fn test_stream_unseal_rejects_swapped_header_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let ct = seal_helper(&setup, b"SECRET DATA");
 
@@ -905,7 +905,7 @@ mod tests {
     /// unseal, and report the same sender it always did.
     #[test]
     fn test_stream_unseal_accepts_container_without_public_policy() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let ct = seal_helper(&setup, b"SECRET DATA");
         let legacy = strip_pub_pol(&ct, "Bob", &setup.usks[2]);
@@ -924,7 +924,7 @@ mod tests {
         use crate::{MAX_SIG_SIZE, SIG_SIZE_SIZE};
         use futures::io::Cursor;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let mut ct = seal_helper(&setup, b"SECRET DATA");
 
@@ -976,9 +976,9 @@ mod tests {
 
         /// Seals `plain` as format 3 for Bob and Charlie, with Alice's email as public and her
         /// BSN as private signing key.
-        fn seal_3<Rng: rand::RngCore + rand::CryptoRng>(
+        fn seal_3<R: rand::Rng + rand::CryptoRng>(
             setup: &TestSetup,
-            rng: &mut Rng,
+            rng: &mut R,
             plain: &[u8],
             extensions: &[(u16, &[u8])],
         ) -> Vec<u8> {
@@ -1030,7 +1030,7 @@ mod tests {
 
         #[test]
         fn test_round_trip() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
 
             for len in LENGTHS {
@@ -1058,7 +1058,7 @@ mod tests {
         /// reader opens, and the reader authenticates no associated data for it.
         #[test]
         fn test_default_is_format_2() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let plain = three_segments();
             let sealed = seal_helper(&setup, &plain);
@@ -1077,7 +1077,7 @@ mod tests {
         /// the memory sealer does.
         #[test]
         fn test_format_2_refuses_to_seal_extensions() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
 
             let sealer = Sealer::<_, SealerStreamConfig>::new(
@@ -1095,7 +1095,7 @@ mod tests {
 
         #[test]
         fn test_rejects_flipped_version_byte() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
 
@@ -1130,7 +1130,7 @@ mod tests {
 
         #[test]
         fn test_rejects_flipped_suite_byte() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
 
@@ -1162,7 +1162,7 @@ mod tests {
         /// copy from #347 is consulted, and nothing is written.
         #[test]
         fn test_rejects_swapped_header_signature() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let sealed = seal_3(&setup, &mut rng, &three_segments(), &[]);
             let (preamble, header, _, payload) = split_3(&sealed);
@@ -1181,7 +1181,7 @@ mod tests {
 
         #[test]
         fn test_rejects_modified_header() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
             let (preamble, header, _, payload) = split_3(&sealed);
@@ -1234,7 +1234,7 @@ mod tests {
         /// fail. It has to fail the tag check instead.
         #[test]
         fn test_binds_every_segment_to_the_prefix() {
-            let setup = TestSetup::new(&mut thread_rng());
+            let setup = TestSetup::new(&mut rand::rng());
             let plain = three_segments();
 
             let a = seal_3(&setup, &mut StdRng::seed_from_u64(524), &plain, &[]);
@@ -1281,7 +1281,7 @@ mod tests {
         /// through. This one rejects a binding that sealer and reader narrow together.
         #[test]
         fn test_binding_covers_what_precedes_each_element() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let sealed = seal_3(&setup, &mut rng, &three_segments(), &[]);
             let (preamble, header, block, payload) = split_3(&sealed);
@@ -1369,7 +1369,7 @@ mod tests {
 
         #[test]
         fn test_rejects_unknown_critical_extension() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
 
             for id in [EXTENSION_CRITICAL, 0x8001, 0xffff] {
@@ -1392,7 +1392,7 @@ mod tests {
 
         #[test]
         fn test_ignores_unknown_non_critical_extension() {
-            let mut rng = thread_rng();
+            let mut rng = rand::rng();
             let setup = TestSetup::new(&mut rng);
             let plain = three_segments();
             let sealed = seal_3(&setup, &mut rng, &plain, &[(0x0001, b"one"), (0x7fff, b"")]);

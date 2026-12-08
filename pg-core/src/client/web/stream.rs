@@ -11,7 +11,7 @@ use ibs::gg::{Identity, Signature, SIG_BYTES};
 use futures::{Sink, SinkExt, Stream, StreamExt};
 use ibe::kem::cgw_kv::CGWKV;
 use js_sys::Uint8Array;
-use rand::{CryptoRng, RngCore};
+use rand::CryptoRng;
 use wasm_bindgen::{JsCast, JsValue};
 
 use alloc::string::ToString;
@@ -39,7 +39,7 @@ impl UnsealerConfig for StreamUnsealerConfig {}
 impl crate::client::sealed::SealerConfig for StreamSealerConfig {}
 impl crate::client::sealed::UnsealerConfig for StreamUnsealerConfig {}
 
-impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
+impl<'r, Rng: rand::Rng + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
     /// Construct a new [`Sealer`] that can process payloads streamingly.
     pub fn new(
         pk: &PublicKey<CGWKV>,

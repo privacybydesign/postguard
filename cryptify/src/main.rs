@@ -3497,7 +3497,7 @@ mod integration {
     /// Seal `payload` for the encryption policy from `TestSetup`, producing a
     /// byte stream that `Unsealer` (and therefore `upload_finalize`) accepts.
     async fn seal_payload(setup: &TestSetup, payload: &[u8]) -> Vec<u8> {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let signing_key = &setup.signing_keys[2]; // Bob: email + name
         let mut input = futures::io::Cursor::new(payload.to_vec());
         let mut sealed = Vec::new();
@@ -3600,7 +3600,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn cors_preflight_allows_addin_and_localhost_origins() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = cors_client(&setup, PROD_ALLOWED_ORIGINS).await;
 
@@ -3690,7 +3690,7 @@ mod integration {
     /// `logging::Arrival` ahead of `cors`.
     #[rocket::async_test]
     async fn the_access_log_names_the_endpoint_of_a_request_cors_rejects() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (figment, dir) = test_figment();
         let figment = figment.merge(("allowed_origins", PROD_ALLOWED_ORIGINS));
@@ -3718,7 +3718,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn cors_preflight_rejects_unlisted_origin() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = cors_client(&setup, PROD_ALLOWED_ORIGINS).await;
 
@@ -3920,7 +3920,7 @@ mod integration {
     /// `Store` can write a row when called directly.
     #[rocket::async_test]
     async fn session_rows_are_visible_in_sqlite_after_init_and_chunk() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir, db_path) = test_client_with_state_db(&setup).await;
 
@@ -3976,7 +3976,7 @@ mod integration {
     /// sender. Runs the whole flow against a real sealed payload.
     #[rocket::async_test]
     async fn finalize_persists_the_sender_to_sqlite() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello persistence").await;
         let (client, dir, db_path) = test_client_with_state_db(&setup).await;
@@ -4005,7 +4005,7 @@ mod integration {
     /// happy path has to pass with the state database switched on.
     #[rocket::async_test]
     async fn upload_happy_path_is_unchanged_with_persistence_enabled() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello persistent integration test").await;
         let (client, dir, _db_path) = test_client_with_state_db(&setup).await;
@@ -4081,7 +4081,7 @@ mod integration {
     /// carried both the rolling token and the bytes already on disk.
     #[rocket::async_test]
     async fn an_upload_resumes_across_a_restart() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a payload that outlives the process").await;
         let split = sealed.len() / 2;
@@ -4123,7 +4123,7 @@ mod integration {
     /// wrong token the same way it refuses an unknown UUID.
     #[rocket::async_test]
     async fn the_status_endpoint_authenticates_a_restored_session() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let chunk = b"the first chunk, sent before the restart";
         let dir =
@@ -4169,7 +4169,7 @@ mod integration {
     /// replay — same token back, nothing written twice.
     #[rocket::async_test]
     async fn replaying_the_last_chunk_after_a_restart_is_idempotent() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a chunk the client retries").await;
         let split = sealed.len() / 2;
@@ -4220,7 +4220,7 @@ mod integration {
     /// process was down leaves neither a row nor the bytes it had written.
     #[rocket::async_test]
     async fn a_session_that_expired_while_down_is_cleaned_up() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let dir =
             std::env::temp_dir().join(format!("cryptify-it-{}", uuid::Uuid::new_v4().hyphenated()));
@@ -4278,7 +4278,7 @@ mod integration {
     async fn init_serves_the_configured_chunk_size_and_enforces_it() {
         const CONFIGURED_CHUNK_SIZE: u64 = 1_048_576;
 
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = chunk_size_client(&setup, CONFIGURED_CHUNK_SIZE).await;
 
@@ -4329,7 +4329,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_happy_path_init_chunk_finalize() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello integration test").await;
 
@@ -4443,7 +4443,7 @@ mod integration {
     /// spelling these were two buckets and both went through.
     #[rocket::async_test]
     async fn two_spellings_of_one_sender_share_a_rolling_limit_bucket() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let canonical = seal_payload(&setup, b"one sender, two spellings").await;
         let capitalized = respell_stored_sender(&canonical, SENDER_EMAIL, "Bob@Example.COM");
@@ -4505,7 +4505,7 @@ mod integration {
     /// and only a comparison between them can catch it coming back.
     #[rocket::async_test]
     async fn served_per_upload_limit_is_the_enforced_one() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = limits_client(&setup, &[("per_upload_limit", 512)]).await;
 
@@ -4536,7 +4536,7 @@ mod integration {
     /// The same, against the rolling check at finalize.
     #[rocket::async_test]
     async fn served_rolling_limit_is_the_enforced_one() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"one byte over").await;
         let (client, dir) = limits_client(&setup, &[("rolling_limit", 4_096)]).await;
@@ -4583,7 +4583,7 @@ mod integration {
     /// usage back would pass the `used_bytes` assertion below vacuously.
     #[rocket::async_test]
     async fn rolling_413_does_not_carry_the_sender_history() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"the rejected upload's own bytes").await;
         let rolling_limit = sealed.len() as u64 + 10;
@@ -4650,7 +4650,7 @@ mod integration {
     /// the day someone gives it one.
     #[rocket::async_test]
     async fn limits_are_byte_identical_for_every_caller() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let pkg_url = crate::email_template_tests::spawn_mock_pkg().await;
 
@@ -4693,7 +4693,7 @@ mod integration {
     /// `used_bytes`/`resets_at` stay behind `/usage`'s guard.
     #[rocket::async_test]
     async fn limits_serve_the_default_tier_only() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = limits_client(
             &setup,
@@ -4737,7 +4737,7 @@ mod integration {
     /// is the disagreement this ticket removes, one layer down.
     #[rocket::async_test]
     async fn a_configured_rolling_window_reaches_limits_and_the_store() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let window_days = 3u64;
         let (client, dir) = limits_client(&setup, &[("rolling_window_days", window_days)]).await;
@@ -4906,7 +4906,7 @@ mod integration {
     ) -> String {
         use base64ct::{Base64, Encoding};
 
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let challenge = hex_to_bytes(challenge).expect("the challenge is hex");
         let sig = pg_core::challenge::sign_challenge(key, uuid, &challenge, &mut rng);
         let bytes = pg_core::bincode_compat::serialize(&sig).expect("serialize the signature");
@@ -4977,7 +4977,7 @@ mod integration {
     /// one upload be replayed onto another.
     #[rocket::async_test]
     async fn init_serves_a_fresh_challenge_and_stores_it() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5011,7 +5011,7 @@ mod integration {
     /// container claims proves the sender, and the claim names that identity.
     #[rocket::async_test]
     async fn a_signed_challenge_proves_the_sender() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"an upload that proves its sender").await;
         let (client, dir) = test_client(&setup).await;
@@ -5039,7 +5039,7 @@ mod integration {
     /// must not prove anything, and must not error either.
     #[rocket::async_test]
     async fn a_proof_from_another_identity_leaves_the_sender_unproven() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a container someone else sealed").await;
         let (client, dir) = test_client(&setup).await;
@@ -5060,7 +5060,7 @@ mod integration {
     /// nothing — otherwise one proof, once collected, would answer forever.
     #[rocket::async_test]
     async fn a_proof_over_another_challenge_leaves_the_sender_unproven() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a proof over the wrong challenge").await;
         let (client, dir) = test_client(&setup).await;
@@ -5082,7 +5082,7 @@ mod integration {
     /// bytes are somehow the same.
     #[rocket::async_test]
     async fn a_proof_bound_to_another_upload_leaves_the_sender_unproven() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a proof bound to another upload").await;
         let (client, dir) = test_client(&setup).await;
@@ -5108,7 +5108,7 @@ mod integration {
     async fn a_base64url_proof_leaves_the_sender_unproven() {
         use base64ct::{Base64, Base64Url, Encoding};
 
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a proof spelled in base64url").await;
         let (client, dir) = test_client(&setup).await;
@@ -5140,7 +5140,7 @@ mod integration {
     /// proof yet: unproven, and uploading exactly as before.
     #[rocket::async_test]
     async fn no_proof_header_leaves_the_sender_unproven() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"an upload from a client without the header").await;
         let (client, dir) = test_client(&setup).await;
@@ -5156,7 +5156,7 @@ mod integration {
     /// malformed request: same arm, same 200.
     #[rocket::async_test]
     async fn a_malformed_proof_header_leaves_the_sender_unproven() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"an upload with a junk proof").await;
         let (client, dir) = test_client(&setup).await;
@@ -5179,7 +5179,7 @@ mod integration {
     /// because the notification it would have changed has been sent.
     #[rocket::async_test]
     async fn a_retried_finalize_does_not_erase_a_proof() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"an upload finalized twice").await;
         let (client, dir) = test_client(&setup).await;
@@ -5252,7 +5252,7 @@ mod integration {
     /// notified once and charged once.
     #[rocket::async_test]
     async fn a_repeated_finalize_notifies_and_charges_once() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"an upload whose finalize response was lost").await;
         let total = sealed.len() as u64;
@@ -5302,7 +5302,7 @@ mod integration {
     /// finalized is not a way past either check.
     #[rocket::async_test]
     async fn a_repeated_finalize_is_still_authenticated() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"finalized, then probed").await;
         let total = sealed.len() as u64;
@@ -5331,7 +5331,7 @@ mod integration {
     /// come back off disk with the session.
     #[rocket::async_test]
     async fn a_finalize_repeated_after_a_restart_notifies_and_charges_once() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"finalized by a process that then went away").await;
         let total = sealed.len() as u64;
@@ -5375,7 +5375,7 @@ mod integration {
     /// distinguishable here.
     #[rocket::async_test]
     async fn unproven_upload_does_not_charge_the_provens_sender_bucket() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         // Bob is the "victim" here: a real, established proven sender.
         let attack = seal_payload(&setup, b"an attacker's crafted container").await;
@@ -5438,7 +5438,7 @@ mod integration {
     /// attack, rather than merely sharing a bucket with it.
     #[rocket::async_test]
     async fn a_proven_upload_accrues_to_the_provens_bucket() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"a proof-backed upload").await;
         let (client, dir) = test_client(&setup).await;
@@ -5473,7 +5473,7 @@ mod integration {
     /// diagnostic detail, which now goes to the server log (GHSA-r95f-qf3j-xccw).
     #[rocket::async_test]
     async fn finalize_internal_error_body_is_generic() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5509,7 +5509,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_records_client_app_metric() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello metric test").await;
 
@@ -5626,7 +5626,7 @@ mod integration {
     async fn upload_happy_path_multi_chunk() {
         // Two chunks >1 MiB to exercise the rolling token chain across
         // multiple PUTs. Keeps payload well under CHUNK_SIZE.
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let payload: Vec<u8> = (0..(2 * 1024 * 1024 + 17))
             .map(|i| (i % 251) as u8)
@@ -5654,7 +5654,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_init_rejects_invalid_email() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5671,7 +5671,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_chunk_rejects_wrong_cryptify_token() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
         let (uuid, _token, _) = do_init(&client, SENDER_EMAIL).await;
@@ -5684,7 +5684,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_chunk_unknown_uuid_returns_404() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5697,7 +5697,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_chunk_invalid_uuid_reports_invalid_uuid_reason() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5720,7 +5720,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_finalize_rejects_wrong_cryptify_token() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello").await;
         let (client, dir) = test_client(&setup).await;
@@ -5738,7 +5738,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_finalize_rejects_size_mismatch() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_payload(&setup, b"hello").await;
         let (client, dir) = test_client(&setup).await;
@@ -5756,7 +5756,7 @@ mod integration {
 
     #[rocket::async_test]
     async fn upload_finalize_unknown_uuid_returns_404() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
 
@@ -5770,7 +5770,7 @@ mod integration {
     #[rocket::async_test]
     async fn upload_chunk_rejects_content_range_misalignment() {
         // Start must equal state.uploaded (currently 0).
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (client, dir) = test_client(&setup).await;
         let (uuid, token, _) = do_init(&client, SENDER_EMAIL).await;
@@ -5789,7 +5789,7 @@ mod integration {
     /// on-disk state.
     #[rocket::async_test]
     async fn a_multi_chunk_upload_round_trips() {
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let payload: Vec<u8> = (0..2_000u32).map(|i| (i % 251) as u8).collect();
         let sealed = seal_payload(&setup, &payload).await;
@@ -6061,7 +6061,7 @@ mod email_template_tests {
     async fn verifying_key_fetch_survives_transient_pkg_outage() {
         use std::sync::atomic::Ordering;
 
-        let mut rng = rand08::thread_rng();
+        let mut rng = rand::rng();
         let setup = pg_core::test::TestSetup::new(&mut rng);
         let vk_json = serde_json::to_string(&Parameters {
             format_version: 0,

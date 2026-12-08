@@ -470,7 +470,6 @@ pub(crate) mod tests {
 
     use crate::middleware::auth::tests::MockApiKeyStore;
     use crate::middleware::auth::ApiKeyData;
-    use rand::thread_rng;
     use std::time::SystemTime;
 
     pub(crate) fn now() -> u64 {
@@ -504,7 +503,7 @@ pub(crate) mod tests {
         gg::PublicKey,
         gg::SecretKey,
     ) {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
 
         let (ibe_pk, ibe_sk) = CGWKV::setup(&mut rng);
         let (ibs_pk, ibs_sk) = gg::setup(&mut rng);
@@ -708,7 +707,7 @@ pub(crate) mod tests {
 
     #[actix_web::test]
     async fn test_round_signing() {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (app, _, _, pks, _) = default_setup().await;
 
         let skr = SigningKeyRequest {
@@ -753,7 +752,7 @@ pub(crate) mod tests {
         // any value the rule moves. Yivi's disclosures are canonical by
         // premise, but the API-key path builds its conjunction from
         // hand-entered business-portal fields, where they are not.
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (app, _, _, pks, _) = default_setup().await;
 
         let skr = SigningKeyRequest {
@@ -795,7 +794,7 @@ pub(crate) mod tests {
 
     #[actix_web::test]
     async fn test_round_kem() {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (app, _, sk, _, _) = default_setup().await;
 
         let ts = now();
@@ -836,7 +835,7 @@ pub(crate) mod tests {
 
     #[actix_web::test]
     async fn test_round_kem_wrong_policy() {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (app, _, _, _, _) = default_setup().await;
 
         let ts = now();
@@ -1063,7 +1062,7 @@ pub(crate) mod tests {
 
     #[actix_web::test]
     async fn test_api_key_signing_round_trip() {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (app, ibs_pk) = setup_api_key_test_with_mock_store(
             "PG-valid-key".to_string(),
             default_api_key_data("test@example.com"),
@@ -1442,7 +1441,7 @@ pub(crate) mod tests {
         sensitive_burst: u32,
         permissive: bool,
     ) -> impl Service<Request, Response = ServiceResponse, Error = Error> {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let (ibe_pk, ibe_sk) = CGWKV::setup(&mut rng);
 
         let pd = ParametersData::new(

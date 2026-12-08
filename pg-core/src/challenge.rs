@@ -22,7 +22,7 @@
 //! use pg_core::challenge::{sign_challenge, verify_challenge};
 //! # use pg_core::test::TestSetup;
 //!
-//! let mut rng = rand::thread_rng();
+//! let mut rng = rand::rng();
 //! # let setup = TestSetup::new(&mut rng);
 //! let signing_key = &setup.signing_keys[0];
 //!
@@ -46,7 +46,7 @@ use crate::artifacts::{SigningKeyExt, VerifyingKey};
 use crate::identity::Policy;
 
 use ibs::gg::{Signature, Signer, Verifier};
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 
 /// Domain separator for upload-possession challenges. Applied by the
 /// signer, never taken from the verifier's input.
@@ -84,7 +84,7 @@ fn challenge_message(context: &str, challenge: &[u8]) -> Vec<u8> {
 /// * `context`   - What the proof is for, e.g. an endpoint or an upload id.
 /// * `challenge` - The bytes chosen by the verifier.
 /// * `rng`       - A cryptographically secure random number generator.
-pub fn sign_challenge<R: RngCore + CryptoRng>(
+pub fn sign_challenge<R: Rng + CryptoRng>(
     key: &SigningKeyExt,
     context: &str,
     challenge: &[u8],
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn test_challenge_roundtrip() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key = &setup.signing_keys[0];
 
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_challenge_wrong_identity_fails() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key_a = &setup.signing_keys[0];
         let pol_b = &setup.signing_keys[1].policy;
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn test_challenge_wrong_challenge_fails() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key = &setup.signing_keys[0];
 
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn test_challenge_wrong_context_fails() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key = &setup.signing_keys[0];
 
@@ -215,7 +215,7 @@ mod tests {
     /// a proof handed over for one context replays into the other.
     #[test]
     fn test_challenge_split_is_unambiguous() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key = &setup.signing_keys[0];
 
@@ -237,7 +237,7 @@ mod tests {
     /// is why no caller can pass it in.
     #[test]
     fn test_challenge_domain_separates_from_undomained_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let key = &setup.signing_keys[0];
 
@@ -258,7 +258,7 @@ mod tests {
     /// canonicalize it itself.
     #[test]
     fn test_challenge_verifies_under_non_canonical_policy() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // `signing_keys[0]` is issued for `alice@example.com`.

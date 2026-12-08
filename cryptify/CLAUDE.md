@@ -402,9 +402,9 @@ its own preflight test: `init_preflight_advertises_x_cryptify_source`,
 - `pg_core::test::TestSetup` provides `VerifyingKey` plus an encryption policy and
   signing keys. The test policy includes `pbdf.sidn-pbdf.email.email =
   "bob@example.com"`; seal with `signing_keys[2]` (Bob) for finalize to succeed.
-- pg-core's Sealer API uses rand 0.8; cryptify uses rand 0.9. Dev-deps alias
-  `rand08 = { package = "rand", version = "0.8" }`; use `rand08::thread_rng()` only
-  in test code calling pg-core directly.
+- pg-core's Sealer API and cryptify are both on rand 0.10 since #195, so tests hand
+  pg-core `rand::rng()` directly. The `rand08` dev-dependency alias that bridged the two
+  is gone.
 - Integration tests live inline in `src/main.rs` under `mod integration`, not in
   `tests/` (that would require a library target).
 - Each test gets a per-test temp `data_dir` under `std::env::temp_dir()` with a

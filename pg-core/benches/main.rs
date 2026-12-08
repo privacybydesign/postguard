@@ -4,14 +4,14 @@ use pg_core::client::Sealer;
 use futures::executor::block_on;
 use futures::io::AllowStdIo;
 use pg_core::test::TestSetup;
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use std::io::Cursor;
 
 use criterion::*;
 
 // Keep in mind that for small payloads the cost of IBE will outweigh the cost of symmetric
 // encryption. Also, large conjunctions will also take longer to derive an identity from.
-fn bench_seal<Rng: RngCore + CryptoRng>(plain: &[u8], rng: &mut Rng) {
+fn bench_seal<R: Rng + CryptoRng>(plain: &[u8], rng: &mut R) {
     let mut input = AllowStdIo::new(Cursor::new(plain));
     let mut output = futures::io::sink();
 
@@ -32,7 +32,7 @@ fn rand_vec(length: usize) -> Vec<u8> {
 }
 
 fn bench(c: &mut Criterion) {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let mut group = c.benchmark_group("throughput-seal");
     group.sample_size(10);

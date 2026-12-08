@@ -43,7 +43,7 @@ mod mem {
     async fn test_rust_to_rust(len: usize) {
         use pg_core::client::rust::{SealerMemoryConfig as SC, UnsealerMemoryConfig as UC};
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let usk = &setup.usks[2];
@@ -75,7 +75,7 @@ mod mem {
     }
 
     async fn test_web_to_web(len: usize) {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let options = SealOptions {
@@ -125,7 +125,7 @@ mod mem {
     async fn test_web_to_rust(len: usize) {
         use pg_core::client::rust::UnsealerMemoryConfig as UC;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Seal inputs (Web).
@@ -160,7 +160,7 @@ mod mem {
     async fn test_rust_to_web(len: usize) {
         use pg_core::client::rust::SealerMemoryConfig as SC;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Sealer inputs (rust).
@@ -228,7 +228,7 @@ mod stream {
     async fn test_rust_to_rust(len: usize) {
         use pg_core::client::rust::stream::{SealerStreamConfig as SC, UnsealerStreamConfig as UC};
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let usk = &setup.usks[2];
@@ -267,7 +267,7 @@ mod stream {
     }
 
     async fn test_web_to_web(len: usize) {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let options = SealOptions {
@@ -334,7 +334,7 @@ mod stream {
     async fn test_web_to_rust(len: usize) {
         use pg_core::client::rust::stream::UnsealerStreamConfig as UC;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Seal inputs (Web).
@@ -384,7 +384,7 @@ mod stream {
     async fn test_rust_to_web(len: usize) {
         use pg_core::client::rust::stream::SealerStreamConfig as SC;
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Sealer inputs (rust).
@@ -505,7 +505,7 @@ mod swapped_header_signature {
     /// fields positionally and adds no framing, so the block is the encoded
     /// signature followed by the encoded policy.
     fn swap_header_signature(sealed: &[u8], attacker: &SigningKeyExt) -> Vec<u8> {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let (header_bytes, _, rest) = split_container(sealed);
 
         let sig = Signer::default()
@@ -541,7 +541,7 @@ mod swapped_header_signature {
 
     #[wasm_bindgen_test]
     async fn test_mem_unseal_rejects_swapped_header_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
@@ -584,7 +584,7 @@ mod swapped_header_signature {
 
     #[wasm_bindgen_test]
     async fn test_stream_unseal_rejects_swapped_header_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
@@ -740,7 +740,7 @@ mod challenge {
 
     #[wasm_bindgen_test]
     fn test_sign_verify_roundtrip() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let key = serde_wasm_bindgen::to_value(&setup.signing_keys[0]).unwrap();
@@ -760,7 +760,7 @@ mod challenge {
 
     #[wasm_bindgen_test]
     fn test_verify_rejects_another_identity() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let key = serde_wasm_bindgen::to_value(&setup.signing_keys[0]).unwrap();
@@ -780,7 +780,7 @@ mod challenge {
     /// callers get `false` rather than an exception they have to catch.
     #[wasm_bindgen_test]
     fn test_verify_returns_false_for_a_malformed_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let pol = serde_wasm_bindgen::to_value(&setup.signing_keys[0].policy).unwrap();
@@ -845,7 +845,7 @@ mod format_3 {
 
     /// Seals [`MESSAGE`] for Bob and Charlie as format 3 with pg-core's web backend.
     async fn seal_3(setup: &TestSetup, extensions: &[(u16, &[u8])]) -> Vec<u8> {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut sealer = Sealer::<_, WebSC>::new(
             &setup.ibe_pk,
             &setup.policy,
@@ -918,7 +918,7 @@ mod format_3 {
     /// `swapped_header_signature`, the block is the encoded signature followed by the encoded
     /// policy.
     fn swap_header_signature(sealed: &[u8], attacker: &SigningKeyExt) -> Vec<u8> {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let (header_end, ct_at) = split_3(sealed);
 
         let sig = Signer::default()
@@ -940,7 +940,7 @@ mod format_3 {
     async fn test_round_trips() {
         use pg_core::client::rust::{SealerMemoryConfig as RustSC, UnsealerMemoryConfig as RustUC};
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let expected = VerificationResult {
             public: setup.signing_keys[0].policy.clone(),
@@ -1011,7 +1011,7 @@ mod format_3 {
     /// modified header each make opening fail.
     #[wasm_bindgen_test]
     async fn test_mutations_fail() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &[]).await;
 
@@ -1058,7 +1058,7 @@ mod format_3 {
 
     #[wasm_bindgen_test]
     async fn test_suite_zero_is_refused() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let mut sealed = seal_3(&setup, &[]).await;
 
@@ -1074,7 +1074,7 @@ mod format_3 {
 
     #[wasm_bindgen_test]
     async fn test_unknown_extensions() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let critical = EXTENSION_CRITICAL | 0x0001;
@@ -1122,7 +1122,7 @@ mod format_3 {
     }
 
     /// Seals `plain` for Bob and Charlie as a format-3 stream with pg-core's web backend.
-    async fn seal_stream_3<R: rand::RngCore + rand::CryptoRng>(
+    async fn seal_stream_3<R: rand::Rng + rand::CryptoRng>(
         setup: &TestSetup,
         rng: &mut R,
         plain: &[u8],
@@ -1204,7 +1204,7 @@ mod format_3 {
             SealerStreamConfig as RustSC, UnsealerStreamConfig as RustUC,
         };
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let plain = three_segments();
         let expected = VerificationResult {
@@ -1281,7 +1281,7 @@ mod format_3 {
     /// modified header each make opening a stream fail.
     #[wasm_bindgen_test]
     async fn test_stream_mutations_fail() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_stream_3(&setup, &mut rng, &rand_vec(512), &[]).await;
 
@@ -1346,7 +1346,7 @@ mod format_3 {
     async fn test_stream_binds_every_segment_to_the_prefix() {
         use rand::{rngs::StdRng, SeedableRng};
 
-        let setup = TestSetup::new(&mut rand::thread_rng());
+        let setup = TestSetup::new(&mut rand::rng());
         let plain = three_segments();
 
         let a = seal_stream_3(&setup, &mut StdRng::seed_from_u64(524), &plain, &[]).await;
@@ -1393,7 +1393,7 @@ mod format_3 {
 
     #[wasm_bindgen_test]
     async fn test_stream_unknown_extensions() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let plain = rand_vec(512);
 

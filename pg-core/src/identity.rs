@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn test_ordering() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         // Test that symantically equivalent policies map to the same IBE identity.
         let setup = TestSetup::new(&mut rng);
 
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn test_regression() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Make sure that the policies in the TestSetup map to identical KEM/IBS identities.

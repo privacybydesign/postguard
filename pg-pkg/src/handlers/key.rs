@@ -17,7 +17,7 @@ where
     UserSecretKey<K>: Serialize,
 {
     let sk = msk.get_ref();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let timestamp = match req.match_info().get("timestamp") {
         Some(ts) => ts

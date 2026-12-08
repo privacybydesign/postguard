@@ -17,7 +17,7 @@ use alloc::fmt::Debug;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 
 /// Possible encryption modes.
@@ -55,7 +55,7 @@ impl Default for Mode {
 pub struct Iv<const N: usize>(pub [u8; N]);
 
 impl<const N: usize> Iv<N> {
-    fn random<R: RngCore + CryptoRng>(r: &mut R) -> Self {
+    fn random<R: Rng + CryptoRng>(r: &mut R) -> Self {
         let mut buf = [0u8; N];
         r.fill_bytes(&mut buf);
         Self(buf)
@@ -94,7 +94,7 @@ pub enum Algorithm {
 }
 
 impl Algorithm {
-    fn new_aes128_gcm<R: RngCore + CryptoRng>(r: &mut R) -> Self {
+    fn new_aes128_gcm<R: Rng + CryptoRng>(r: &mut R) -> Self {
         Self::Aes128Gcm(Iv::random(r))
     }
 }
@@ -221,7 +221,7 @@ impl RecipientHeader {
 
 impl Header {
     /// Creates a new [`Header`] using the Master Public Key and the policies.
-    pub fn new<R: RngCore + CryptoRng>(
+    pub fn new<R: Rng + CryptoRng>(
         pk: &PublicKey<CGWKV>,
         policies: &EncryptionPolicy,
         rng: &mut R,
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn test_enc_dec_json() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let (header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn test_enc_dec_binary() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let (header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
@@ -395,7 +395,7 @@ mod tests {
     fn test_round() {
         // This test tests that both encoding methods derive the same keys as the sender.
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Take Bob's usk for email + name.
@@ -455,7 +455,7 @@ mod tests {
     /// is refused before it gets here.
     #[test]
     fn test_format_2_layout_is_unchanged() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (mut header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
 
@@ -474,7 +474,7 @@ mod tests {
     /// Format 3: recipients, the nonce as a length-prefixed byte string, mode, extensions.
     #[test]
     fn test_format_3_layout_round_trips() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (mut header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
         header.extensions.insert(0x0001, b"ext".to_vec());
@@ -504,7 +504,7 @@ mod tests {
     /// decode error rather than an allocation the size of the prefix.
     #[test]
     fn test_format_3_layout_rejects_garbage_length_prefixes() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let (header, _ss) = Header::new(&setup.ibe_pk, &setup.policy, &mut rng).unwrap();
         let (suite, bytes) = header.to_bytes_3().unwrap();

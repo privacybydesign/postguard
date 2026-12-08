@@ -35,7 +35,7 @@ fn seal_impl(
     let pub_sign_key: SigningKeyExt = serde_json::from_str(pub_sign_key_json)
         .map_err(|e| format!("failed to parse pubSignKey: {e}"))?;
 
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let sealer = Sealer::<_, SealerStreamConfig>::new(&mpk, &policy, &pub_sign_key, &mut rng)
         .map_err(|e| format!("failed to create sealer: {e}"))?;

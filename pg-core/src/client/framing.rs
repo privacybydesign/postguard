@@ -37,7 +37,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use ibs::gg::{Signer, Verifier};
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 
 /// What a sealer writes before the payload.
 pub(crate) struct SealPrefix {
@@ -70,7 +70,7 @@ fn unsupported_version(found: u16) -> Error {
 /// Writes the preamble, the header and the header-signature block of a `version` container.
 ///
 /// The header must already carry its final mode, since its bytes are what gets signed.
-pub(crate) fn seal_prefix<R: RngCore + CryptoRng>(
+pub(crate) fn seal_prefix<R: Rng + CryptoRng>(
     version: u16,
     header: &Header,
     pub_sign_key: &SigningKeyExt,

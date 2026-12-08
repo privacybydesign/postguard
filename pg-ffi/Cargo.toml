@@ -17,7 +17,7 @@ crate-type = ["cdylib", "staticlib"]
 pg-core = { path = "../pg-core", version = "=0.8.0", features = ["rust", "stream"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-rand = "0.8"
-ibe = { version = "0.3.0", features = ["cgwkv", "mkem"] }
+rand = "0.10"
+ibe = { version = "0.4.0", features = ["cgwkv", "mkem"] }
 futures = "0.3"
 tokio = { version = "1", features = ["rt"] }

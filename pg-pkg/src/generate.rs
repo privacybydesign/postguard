@@ -22,7 +22,7 @@ fn write_owned<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> std::io:
 }
 
 pub fn exec(gen_opts: &GenOpts) -> Result<(), PKGError> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let GenOpts {
         scheme,
