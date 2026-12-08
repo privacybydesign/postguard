@@ -63,7 +63,7 @@ public class CryptifyContentRangeTests
     {
         var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
-        var client = new CryptifyClient(http, "https://cryptify.example/");
+        var client = new CryptifyClient(http, "https://cryptify.example/", "PG-test-key");
 
         // Single 5-byte chunk at offset 0.
         await client.UploadAsync(new byte[] { 1, 2, 3, 4, 5 }, Recipient(), null);
@@ -79,7 +79,7 @@ public class CryptifyContentRangeTests
     {
         var handler = new RecordingHandler();
         using var http = new HttpClient(handler);
-        var client = new CryptifyClient(http, "https://cryptify.example/");
+        var client = new CryptifyClient(http, "https://cryptify.example/", "PG-test-key");
 
         // ChunkSize + 1 bytes forces a full first chunk plus a 1-byte second chunk.
         await client.UploadAsync(new byte[ChunkSize + 1], Recipient(), null);

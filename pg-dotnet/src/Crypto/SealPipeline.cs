@@ -21,8 +21,22 @@ internal static class SealPipeline
         CancellationToken ct = default)
     {
         var sealedBytes = await SealAsync(config, http, input, ct);
+        return await UploadAsync(config, http, input, sealedBytes, uploadOptions, ct);
+    }
 
-        var cryptify = new CryptifyClient(http, config.CryptifyUrl);
+    /// <summary>
+    /// Upload sealed bytes to Cryptify, sending the API key the input is signed with
+    /// so Cryptify accounts the upload to that key's tenant.
+    /// </summary>
+    internal static async Task<UploadResult> UploadAsync(
+        PostGuardConfig config,
+        HttpClient http,
+        EncryptInput input,
+        byte[] sealedBytes,
+        UploadOptions? uploadOptions,
+        CancellationToken ct = default)
+    {
+        var cryptify = new CryptifyClient(http, config.CryptifyUrl, RequireApiKey(input.Sign));
         var uuid = await cryptify.UploadAsync(
             sealedBytes, input.Recipients, uploadOptions?.Notify, ct);
 
@@ -38,9 +52,7 @@ internal static class SealPipeline
         EncryptInput input,
         CancellationToken ct = default)
     {
-        var apiKey = input.Sign is ApiKeySign ak
-            ? ak.ApiKey
-            : throw new ArgumentException("Only ApiKey signing is supported");
+        var apiKey = RequireApiKey(input.Sign);
 
         var pkg = new PkgClient(http, config.PkgUrl);
 
@@ -61,6 +73,11 @@ internal static class SealPipeline
         // Seal via native library
         return Native.Seal(mpkJson, policyJson, pubSignKeyJson, privSignKeyJson, zipBytes);
     }
+
+    private static string RequireApiKey(SignMethod sign) =>
+        sign is ApiKeySign ak
+            ? ak.ApiKey
+            : throw new ArgumentException("Only ApiKey signing is supported");
 
     internal static string BuildPolicyJson(IReadOnlyList<RecipientBuilder> recipients)
     {

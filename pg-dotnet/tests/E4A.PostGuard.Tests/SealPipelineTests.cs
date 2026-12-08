@@ -41,6 +41,33 @@ public class SealPipelineTests
     }
 
     [Fact]
+    public async Task UploadAsync_SendsTheSignMethodsApiKeyToCryptify()
+    {
+        const string apiKey = "PG-tenant-key";
+        var handler = new RecordingHttpMessageHandler();
+        var initToken = new Dictionary<string, string> { ["cryptifytoken"] = "t0" };
+        var chunkToken = new Dictionary<string, string> { ["cryptifytoken"] = "t1" };
+        handler
+            .EnqueueJson("""{"uuid":"u"}""", headers: initToken)
+            .EnqueueJson("", headers: chunkToken)
+            .EnqueueJson("");
+        using var http = new HttpClient(handler);
+
+        // The key a caller hands to `pg.Sign.ApiKey(...)` is the one Cryptify sees,
+        // so the upload is accounted to that key's tenant (#403).
+        var result = await SealPipeline.UploadAsync(
+            Config(), http, Input(new SignBuilders().ApiKey(apiKey)), [1, 2, 3], uploadOptions: null);
+
+        Assert.Equal("u", result.Uuid);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.StartsWith(CryptifyUrl, r.Uri.ToString());
+            Assert.Equal($"Bearer {apiKey}", r.Authorization);
+        });
+    }
+
+    [Fact]
     public async Task SealAsync_KeyFetchFailure_PropagatesNetworkException()
     {
         // Both PKG calls fire in parallel before any native seal; a PKG failure

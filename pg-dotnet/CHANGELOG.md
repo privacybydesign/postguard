@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Ships in the next package published, at that release's `pg-core` version.
+
+### Features
+
+* send the API key to Cryptify as `Authorization: Bearer <apiKey>` on the init, chunk and finalize requests, as `@e4a/pg-js` does ([#403](https://github.com/privacybydesign/postguard/issues/403)). Cryptify validates the key through the PKG and charges the upload to the key's tenant, not to the sender address the container claims, so nobody else can use up a .NET sender's upload allowance. A validated key also puts the upload under Cryptify's API-key limits instead of the default 5 GB caps, and recipient notification emails use the tenant's email template. A key Cryptify cannot validate does not fail the upload: it falls back to the default tier.
+
 ## How this package is versioned
 
 From the first release after 0.6.0, `E4A.PostGuard` has no release cycle of its
