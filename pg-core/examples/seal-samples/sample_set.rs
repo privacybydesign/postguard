@@ -6,11 +6,18 @@
 //! meaningful — a changed byte means the wire format changed, not that the
 //! RNG moved.
 //!
+//! The set holds format-2 containers, which every published reader must open,
+//! and format-3 containers (#341), which published readers predate and must
+//! refuse with a version error rather than abort on. The format-3 cases are
+//! the executable form of that format: no prose spec is kept beside them.
+//!
 //! This file is compiled twice: once as part of the `seal-samples` example
 //! (which writes the set to a directory) and once by
 //! `pg-core/tests/sample_sealer.rs` (which checks it is deterministic and
-//! round-trips with HEAD). The artifact layout is documented in
-//! `pg-compat/README.md`.
+//! round-trips with HEAD). Both need pg-core's `test` feature, for
+//! `Sealer::with_extension`: no extension identifier is allocated, so that
+//! writer exists only for tests like these. The artifact layout is documented
+//! in `pg-compat/README.md`.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +26,7 @@ use pg_core::artifacts::{PublicKey, SigningKey, SigningKeyExt, UserSecretKey, Ve
 use pg_core::client::rust::stream::SealerStreamConfig;
 use pg_core::client::rust::SealerMemoryConfig;
 use pg_core::client::Sealer;
-use pg_core::consts::{SYMMETRIC_CRYPTO_DEFAULT_CHUNK, VERSION_2};
+use pg_core::consts::{EXTENSION_CRITICAL, SYMMETRIC_CRYPTO_DEFAULT_CHUNK, VERSION_2, VERSION_3};
 use pg_core::identity::{Attribute, EncryptionPolicy, Policy};
 use pg_core::kem::cgw_kv::CGWKV;
 use pg_core::kem::IBKEM;
@@ -35,7 +42,30 @@ pub const SEED: [u8; 32] = *b"postguard-wire-compat-sample-set";
 /// Version of the manifest layout, bumped when the *artifact* shape changes
 /// (not when a case is added). Readers must refuse a manifest they do not
 /// understand rather than silently skip cases.
-pub const SCHEMA_VERSION: u32 = 1;
+///
+/// 2 (#341): `wireVersion` moved from the set onto each case, and each case
+/// gained `extensions` and `refusal`, because one set now holds two container
+/// formats and cases a reader must refuse.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The error a reader that speaks format 3 must refuse a container with when
+/// its header carries a critical extension the reader does not know. Named as
+/// pg-core's `Error` variant, which is what the manifest's `refusal` holds.
+pub const CRITICAL_EXTENSION_REFUSAL: &str = "UnknownCriticalExtension";
+
+/// An extension identifier with [`EXTENSION_CRITICAL`] clear. No identifier is
+/// allocated, so every reader treats this as unknown and must ignore it. The
+/// top of the non-critical range, so that the first identifiers pg-core does
+/// allocate are unlikely to land on it.
+pub const UNKNOWN_EXTENSION_ID: u16 = 0x7fff;
+
+/// The same, with [`EXTENSION_CRITICAL`] set: every reader must refuse a
+/// container that carries it.
+pub const UNKNOWN_CRITICAL_EXTENSION_ID: u16 = UNKNOWN_EXTENSION_ID | EXTENSION_CRITICAL;
+
+/// What the extension cases carry under their identifier. The value is opaque
+/// to a reader that does not know the identifier, which is every reader.
+const EXTENSION_DATA: &[u8] = b"postguard wire-compat sample: unknown extension";
 
 /// Fixed policy timestamp (2024-01-01T00:00:00Z).
 const TIMESTAMP: u64 = 1_704_067_200;
@@ -78,6 +108,16 @@ pub struct Case {
     pub private_signing: bool,
     /// The bytes a reader must recover.
     pub plaintext: Vec<u8>,
+    /// The container format to seal. `VERSION_2` cases are sealed without
+    /// `with_version`, so they are what a sealer writes by default.
+    pub wire_version: u16,
+    /// Header extensions to seal, by identifier. Format 3 only.
+    pub extensions: &'static [u16],
+    /// The `Error` variant a reader that speaks `wire_version` must refuse the
+    /// container with, or `None` when it must open it. A reader that predates
+    /// `wire_version` must refuse every case with a version error, whatever
+    /// this says.
+    pub refusal: Option<&'static str>,
 }
 
 /// Payload that spans more than one AEAD segment, so the sample set covers
@@ -88,7 +128,18 @@ fn multi_segment_payload() -> Vec<u8> {
 }
 
 /// The cases in the set, in a fixed order.
+///
+/// The format-2 cases come first and are sealed before any format-3 one, so
+/// adding format-3 cases left the RNG stream, and therefore every format-2
+/// byte, where it was. Append new cases at the end for the same reason.
 pub fn cases() -> Vec<Case> {
+    let mut cases = format_2_cases();
+    cases.extend(format_3_cases());
+    cases
+}
+
+/// What every published reader in the support window must open.
+fn format_2_cases() -> Vec<Case> {
     vec![
         Case {
             name: "mem",
@@ -97,6 +148,9 @@ pub fn cases() -> Vec<Case> {
             plaintext_file: "mem.plain",
             private_signing: false,
             plaintext: b"postguard wire-compat sample: in-memory container".to_vec(),
+            wire_version: VERSION_2,
+            extensions: &[],
+            refusal: None,
         },
         Case {
             name: "mem-privsig",
@@ -106,6 +160,9 @@ pub fn cases() -> Vec<Case> {
             private_signing: true,
             plaintext: b"postguard wire-compat sample: in-memory container, private signature"
                 .to_vec(),
+            wire_version: VERSION_2,
+            extensions: &[],
+            refusal: None,
         },
         Case {
             name: "stream",
@@ -114,6 +171,9 @@ pub fn cases() -> Vec<Case> {
             plaintext_file: "stream.plain",
             private_signing: false,
             plaintext: b"postguard wire-compat sample: streaming container".to_vec(),
+            wire_version: VERSION_2,
+            extensions: &[],
+            refusal: None,
         },
         Case {
             name: "stream-privsig",
@@ -126,6 +186,9 @@ pub fn cases() -> Vec<Case> {
             // surface from `mem-privsig` and needs its own case.
             plaintext: b"postguard wire-compat sample: streaming container, private signature"
                 .to_vec(),
+            wire_version: VERSION_2,
+            extensions: &[],
+            refusal: None,
         },
         Case {
             name: "stream-multi-segment",
@@ -134,6 +197,136 @@ pub fn cases() -> Vec<Case> {
             plaintext_file: "stream-multi-segment.plain",
             private_signing: false,
             plaintext: multi_segment_payload(),
+            wire_version: VERSION_2,
+            extensions: &[],
+            refusal: None,
+        },
+    ]
+}
+
+/// Format 3 (#341): the same two modes and two signing shapes as format 2,
+/// then a pair per mode that is not well-formed in the trivial sense.
+///
+/// Published readers predate format 3 and must refuse all of these with a
+/// version error. A reader that speaks format 3 must open the first seven and
+/// refuse the two carrying a critical extension.
+fn format_3_cases() -> Vec<Case> {
+    vec![
+        Case {
+            name: "format3-mem",
+            mode: "memory",
+            file: "format3-mem.bin",
+            plaintext_file: "format3-mem.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, in-memory container".to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[],
+            refusal: None,
+        },
+        Case {
+            name: "format3-mem-privsig",
+            mode: "memory",
+            file: "format3-mem-privsig.bin",
+            plaintext_file: "format3-mem-privsig.plain",
+            private_signing: true,
+            plaintext:
+                b"postguard wire-compat sample: format 3, in-memory container, private signature"
+                    .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[],
+            refusal: None,
+        },
+        Case {
+            name: "format3-stream",
+            mode: "stream",
+            file: "format3-stream.bin",
+            plaintext_file: "format3-stream.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, streaming container".to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[],
+            refusal: None,
+        },
+        Case {
+            name: "format3-stream-privsig",
+            mode: "stream",
+            file: "format3-stream-privsig.bin",
+            plaintext_file: "format3-stream-privsig.plain",
+            private_signing: true,
+            plaintext:
+                b"postguard wire-compat sample: format 3, streaming container, private signature"
+                    .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[],
+            refusal: None,
+        },
+        Case {
+            name: "format3-stream-multi-segment",
+            mode: "stream",
+            file: "format3-stream-multi-segment.bin",
+            plaintext_file: "format3-stream-multi-segment.plain",
+            private_signing: false,
+            // Format 3 binds the whole prefix into every segment's associated
+            // data, not only the first one's, so this is the case that holds
+            // the second segment to it.
+            plaintext: multi_segment_payload(),
+            wire_version: VERSION_3,
+            extensions: &[],
+            refusal: None,
+        },
+        // An unknown extension without the critical bit: a reader must ignore
+        // it and open the container.
+        Case {
+            name: "format3-mem-extension",
+            mode: "memory",
+            file: "format3-mem-extension.bin",
+            plaintext_file: "format3-mem-extension.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, unknown non-critical extension"
+                .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[UNKNOWN_EXTENSION_ID],
+            refusal: None,
+        },
+        Case {
+            name: "format3-stream-extension",
+            mode: "stream",
+            file: "format3-stream-extension.bin",
+            plaintext_file: "format3-stream-extension.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, unknown non-critical extension"
+                .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[UNKNOWN_EXTENSION_ID],
+            refusal: None,
+        },
+        // An unknown extension with the critical bit: a reader must refuse the
+        // container. Without this pair every sample in the set is one a reader
+        // should open, and a reader that stopped checking criticality would
+        // still pass.
+        Case {
+            name: "format3-mem-critical-extension",
+            mode: "memory",
+            file: "format3-mem-critical-extension.bin",
+            plaintext_file: "format3-mem-critical-extension.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, unknown critical extension"
+                .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[UNKNOWN_CRITICAL_EXTENSION_ID],
+            refusal: Some(CRITICAL_EXTENSION_REFUSAL),
+        },
+        Case {
+            name: "format3-stream-critical-extension",
+            mode: "stream",
+            file: "format3-stream-critical-extension.bin",
+            plaintext_file: "format3-stream-critical-extension.plain",
+            private_signing: false,
+            plaintext: b"postguard wire-compat sample: format 3, unknown critical extension"
+                .to_vec(),
+            wire_version: VERSION_3,
+            extensions: &[UNKNOWN_CRITICAL_EXTENSION_ID],
+            refusal: Some(CRITICAL_EXTENSION_REFUSAL),
         },
     ]
 }
@@ -282,7 +475,7 @@ pub fn build() -> BTreeMap<String, Vec<u8>> {
                 } else {
                     sealer
                 };
-                sealer.seal(&case.plaintext).unwrap()
+                format_options(sealer, case).seal(&case.plaintext).unwrap()
             }
             "stream" => {
                 let mut sealer = Sealer::<_, SealerStreamConfig>::new(
@@ -301,6 +494,7 @@ pub fn build() -> BTreeMap<String, Vec<u8>> {
                     let len = case.plaintext.len() as u64;
                     sealer = sealer.with_size_hint((len, Some(len)));
                 }
+                let sealer = format_options(sealer, case);
 
                 let mut buf = Vec::new();
                 futures::executor::block_on(async {
@@ -321,6 +515,28 @@ pub fn build() -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// Applies a case's container format and extensions to a sealer of either mode.
+///
+/// A format-2 case leaves the sealer alone rather than asking for `VERSION_2`,
+/// so those cases are what a sealer writes when nobody opts in to anything.
+fn format_options<'r, R, C>(sealer: Sealer<'r, R, C>, case: &Case) -> Sealer<'r, R, C> {
+    if case.wire_version == VERSION_2 {
+        assert!(
+            case.extensions.is_empty(),
+            "{}: format 2 carries no extensions",
+            case.name
+        );
+        return sealer;
+    }
+
+    let mut sealer = sealer.with_version(case.wire_version).unwrap();
+    for id in case.extensions {
+        sealer = sealer.with_extension(*id, EXTENSION_DATA.to_vec());
+    }
+
+    sealer
+}
+
 fn manifest(cases: &[Case], recipients: &[Recipient]) -> Vec<u8> {
     let recipients: Vec<_> = recipients
         .iter()
@@ -338,9 +554,12 @@ fn manifest(cases: &[Case], recipients: &[Recipient]) -> Vec<u8> {
             serde_json::json!({
                 "name": c.name,
                 "mode": c.mode,
+                "wireVersion": c.wire_version,
                 "ciphertext": c.file,
                 "plaintext": c.plaintext_file,
                 "privateSigning": c.private_signing,
+                "extensions": c.extensions,
+                "refusal": c.refusal,
                 "recipients": recipients,
             })
         })
@@ -352,7 +571,6 @@ fn manifest(cases: &[Case], recipients: &[Recipient]) -> Vec<u8> {
             "crate": "pg-core",
             "version": env!("CARGO_PKG_VERSION"),
         },
-        "wireVersion": VERSION_2,
         "verifyingKey": "vk.json",
         // The *canonical* forms, not the raw ones the sealer is handed. The
         // manifest is the expectation readers are checked against, so this
