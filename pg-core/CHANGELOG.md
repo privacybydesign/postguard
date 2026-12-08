@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/privacybydesign/postguard/compare/pg-core-v0.7.1...pg-core-v0.8.0) - 2026-12-08
+
+### Added
+
+- *(pg-core, pg-wasm)* [**breaking**] add Error::SenderMismatch, rename the pre-decrypt sender to claimed_sender and remove skipEncryption ([#531](https://github.com/privacybydesign/postguard/pull/531))
+
+### Other
+
+- *(compat)* add format-3 vectors and require published readers to refuse format 3 cleanly ([#532](https://github.com/privacybydesign/postguard/pull/532))
+
 ## [0.7.1](https://github.com/privacybydesign/postguard/compare/pg-core-v0.7.0...pg-core-v0.7.1) - 2026-12-08
 
 ### Added
