@@ -1225,6 +1225,7 @@ dependencies = [
  "pg-core 0.5.10",
  "pg-core 0.6.16",
  "pg-core 0.7.1",
+ "pg-core 0.8.0",
  "serde",
  "serde_json",
 ]
@@ -1277,6 +1278,28 @@ name = "pg-core"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c267c2bed285fd345a59a35064a1113333f6cb476d5e7977cf9f5d959319f77e"
+dependencies = [
+ "aead 0.6.1",
+ "aead-stream",
+ "aes-gcm 0.11.1",
+ "base64ct",
+ "bincode-next",
+ "futures",
+ "ibe",
+ "ibs",
+ "irmars",
+ "rand",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tiny-keccak",
+]
+
+[[package]]
+name = "pg-core"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7981a0a08160ad5a44ed6b5ef5e321a18bfbde190ad620b27d1f3d413e2630e"
 dependencies = [
  "aead 0.6.1",
  "aead-stream",

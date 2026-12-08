@@ -139,8 +139,8 @@ in either direction.
 
 ```
 # <registry> <package> <versions...>
-crates.io pg-core 0.7.1 0.6.16 0.5.10
-npm @e4a/pg-wasm 0.7.1 0.6.16
+crates.io pg-core 0.8.0 0.7.1 0.6.16 0.5.10
+npm @e4a/pg-wasm 0.8.0 0.7.1 0.6.16
 npm @e4a/pg-js 2.6.0 1.11.0
 ```
 
@@ -150,18 +150,20 @@ process below. The npm version of `@e4a/pg-wasm` tracks the released `pg-core`
 version rather than `pg-wasm/Cargo.toml`, so read that pin from npm and not
 from the crate manifest.
 
-Three rows need a word:
+Some rows need a word:
 
-- `pg-core` 0.5.10 is no longer one of the last two minors. It stays under
-  the 12-month rule: 0.6.0 was published 2026-05-13, so 0.5 is in the window
-  until 2027-05-13 at the earliest.
+- `pg-core` 0.6.16 and 0.5.10 are no longer among the last two minors. They
+  stay under the 12-month rule. 0.7.0 was published 2026-12-08, so 0.6 is in
+  the window until 2027-12-08 at the earliest. 0.6.0 was published 2026-05-13,
+  so 0.5 is in it until 2027-05-13 at the earliest.
 - `pg-core` 0.6 is pinned at 0.6.16. There is no 0.6.17: the release prepared
   under that number went out as 0.7.0.
-- `@e4a/pg-wasm` 0.7.1 is listed ahead of its window. No supported `pg-js`
-  resolves it yet ([postguard-js#301]), since both depend on `^0.6`. It is here
-  because it is the only published JavaScript reader that opens container
-  format 3, and without it nothing holds the format-3 containers HEAD seals to
-  a published JavaScript reader.
+- `@e4a/pg-wasm` 0.8.0 and 0.7.1 are listed ahead of their window. No
+  supported `pg-js` resolves either yet ([postguard-js#301]), since both
+  `pg-js` lines depend on `^0.6`. They are here because they are the only
+  published JavaScript readers that open container format 3, and without
+  them nothing holds the format-3 containers HEAD seals to a published
+  JavaScript reader.
 
 0.7.0 is on neither row. It is not the highest patch of its line, and it
 opens format 3 in memory mode only.
