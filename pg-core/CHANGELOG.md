@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0](https://github.com/privacybydesign/postguard/compare/pg-core-v0.7.0...pg-core-v0.8.0) - 2026-12-08
+## [0.7.1](https://github.com/privacybydesign/postguard/compare/pg-core-v0.7.0...pg-core-v0.7.1) - 2026-12-08
 
 ### Added
 
-- *(pg-core)* [**breaking**] seal and open container format 3 in streaming mode ([#530](https://github.com/privacybydesign/postguard/pull/530))
+- *(pg-core)* seal and open container format 3 in streaming mode ([#530](https://github.com/privacybydesign/postguard/pull/530))
 
 ## [0.7.0](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.16...pg-core-v0.7.0) - 2026-12-08
 

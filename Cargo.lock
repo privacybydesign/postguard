@@ -3268,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "pg-core"
-version = "0.8.0"
+version = "0.7.1"
 dependencies = [
  "aead 0.6.1",
  "aead-stream",
