@@ -111,7 +111,7 @@ pub enum Expectation {
     /// in a format the reader predates. Refusing is what the reader is for
     /// here; aborting on the bytes, or failing with another error, is a break.
     RefuseVersion {
-        /// The version the reader speaks.
+        /// The version the reader's error names: the newest format it opens.
         expected: u16,
         /// The version the container claims.
         found: u16,
@@ -121,12 +121,19 @@ pub enum Expectation {
     Refuse(String),
 }
 
-/// What a reader that speaks container format `wire_version` must do with
-/// `case`.
-pub fn expectation(wire_version: u16, case: &Case) -> Expectation {
-    if case.wire_version != wire_version {
+/// What a reader that opens the container formats in `wire_versions` must do
+/// with `case`.
+///
+/// A case in one of those formats must open, or be refused with the error the
+/// manifest names. A case in any other format must be refused with a version
+/// error, and `expected` in that error is the newest format the reader opens:
+/// that is what every release so far reports, the ones that open one format
+/// and the ones that open two.
+pub fn expectation(wire_versions: &[u16], case: &Case) -> Expectation {
+    if !wire_versions.contains(&case.wire_version) {
+        let newest = wire_versions.iter().copied().max();
         return Expectation::RefuseVersion {
-            expected: wire_version,
+            expected: newest.expect("a reader opens at least one container format"),
             found: case.wire_version,
         };
     }
@@ -206,7 +213,7 @@ fn describe_expectation(want: &Expectation) -> String {
         Expectation::Open => "it must open".to_string(),
         Expectation::RefuseVersion { expected, found } => format!(
             "IncorrectVersion {{ expected: {expected}, found: {found} }}: the container is format \
-             {found} and this reader speaks {expected}"
+             {found} and the newest format this reader opens is {expected}"
         ),
         Expectation::Refuse(name) => format!("with {name}"),
     }
@@ -275,12 +282,11 @@ pub type Verdict = Result<String, String>;
 pub struct Reader {
     /// Version as it appears on crates.io.
     pub version: &'static str,
-    /// The container format this published reader speaks, read out of the
+    /// The container formats this published reader opens, read out of the
     /// published crate itself. A case in any other format must be refused
-    /// with a version error (see [`expectation`]). A reader that speaks two
-    /// formats, which the first pg-core release with format 3 will, needs this
-    /// widened to a set.
-    pub wire_version: u16,
+    /// with a version error (see [`expectation`]). One format up to 0.6, two
+    /// from 0.7.1 on.
+    pub wire_versions: &'static [u16],
     /// Opens one case with every recipient, returning one message per failure.
     pub verify_case: fn(&Path, &Manifest, &Case) -> Vec<String>,
     /// Tries one case the reader must refuse with every recipient, returning
@@ -536,8 +542,11 @@ fn stderr_tail(stderr: &[u8]) -> String {
 /// Every supported version gets its own module because the versions are
 /// distinct crates with distinct types; the macro keeps the check itself
 /// written once.
+///
+/// The last argument lists the constants in the published crate's `consts`
+/// that name the container formats it opens.
 macro_rules! reader {
-    ($module:ident, $krate:ident, $version:literal) => {
+    ($module:ident, $krate:ident, $version:literal, [$($wire:ident),+ $(,)?]) => {
         pub mod $module {
             use std::path::Path;
 
@@ -553,9 +562,10 @@ macro_rules! reader {
             // bearing: without them `pg-compat-lint`'s clippy `-D warnings`
             // makes the lint a hard error on both the import and the use
             // below. 0.5.10 predates it and contains no `#[deprecated]` at
-            // all, so there they stay inert.
+            // all, and the 0.7 module names `VERSION_2` and `VERSION_3`, which
+            // are not deprecated, so there they stay inert.
             #[allow(deprecated)]
-            use pg_core::consts::VERSION_V3;
+            use pg_core::consts::{$($wire),+};
             use pg_core::kem::cgw_kv::CGWKV;
 
             use serde::Deserialize;
@@ -568,9 +578,9 @@ macro_rules! reader {
             /// The crates.io version this module reads with.
             pub const VERSION: &str = $version;
 
-            /// The container version this published reader speaks.
+            /// The container formats this published reader opens.
             #[allow(deprecated)]
-            pub const WIRE_VERSION: u16 = VERSION_V3;
+            pub const WIRE_VERSIONS: &[u16] = &[$($wire),+];
 
             #[derive(Deserialize)]
             struct UskResponse {
@@ -789,21 +799,28 @@ macro_rules! reader {
     };
 }
 
-reader!(v0_6_13, pg_core_0_6_13, "0.6.13");
-reader!(v0_5_10, pg_core_0_5_10, "0.5.10");
+reader!(v0_7_1, pg_core_0_7_1, "0.7.1", [VERSION_2, VERSION_3]);
+reader!(v0_6_16, pg_core_0_6_16, "0.6.16", [VERSION_V3]);
+reader!(v0_5_10, pg_core_0_5_10, "0.5.10", [VERSION_V3]);
 
 /// Every published reader in the support window.
 pub fn readers() -> Vec<Reader> {
     vec![
         Reader {
-            version: v0_6_13::VERSION,
-            wire_version: v0_6_13::WIRE_VERSION,
-            verify_case: v0_6_13::verify_case,
-            verify_refusal: v0_6_13::verify_refusal,
+            version: v0_7_1::VERSION,
+            wire_versions: v0_7_1::WIRE_VERSIONS,
+            verify_case: v0_7_1::verify_case,
+            verify_refusal: v0_7_1::verify_refusal,
+        },
+        Reader {
+            version: v0_6_16::VERSION,
+            wire_versions: v0_6_16::WIRE_VERSIONS,
+            verify_case: v0_6_16::verify_case,
+            verify_refusal: v0_6_16::verify_refusal,
         },
         Reader {
             version: v0_5_10::VERSION,
-            wire_version: v0_5_10::WIRE_VERSION,
+            wire_versions: v0_5_10::WIRE_VERSIONS,
             verify_case: v0_5_10::verify_case,
             verify_refusal: v0_5_10::verify_refusal,
         },
@@ -960,18 +977,50 @@ mod tests {
     #[test]
     fn a_newer_format_is_a_version_refusal_and_the_manifests_refusal_is_for_its_readers() {
         assert_eq!(
-            expectation(2, &case(3, Some("UnknownCriticalExtension"))),
+            expectation(&[2], &case(3, Some("UnknownCriticalExtension"))),
             Expectation::RefuseVersion {
                 expected: 2,
                 found: 3
             },
         );
         assert_eq!(
-            expectation(3, &case(3, Some("UnknownCriticalExtension"))),
+            expectation(&[3], &case(3, Some("UnknownCriticalExtension"))),
             Expectation::Refuse("UnknownCriticalExtension".to_string()),
         );
-        assert_eq!(expectation(3, &case(3, None)), Expectation::Open);
-        assert_eq!(expectation(2, &case(2, None)), Expectation::Open);
+        assert_eq!(expectation(&[3], &case(3, None)), Expectation::Open);
+        assert_eq!(expectation(&[2], &case(2, None)), Expectation::Open);
+    }
+
+    /// A reader that opens two formats, which is every release from 0.7.1 on,
+    /// is held to both: it opens a case in either, it refuses by name where the
+    /// manifest says to, and a format newer than both gets the version error
+    /// with the newer of its two as `expected`, which is what such a reader
+    /// reports.
+    #[test]
+    fn a_reader_of_two_formats_opens_both_and_names_the_newer_one_when_it_refuses() {
+        let both = [2, 3];
+
+        assert_eq!(expectation(&both, &case(2, None)), Expectation::Open);
+        assert_eq!(expectation(&both, &case(3, None)), Expectation::Open);
+        assert_eq!(
+            expectation(&both, &case(3, Some("UnknownCriticalExtension"))),
+            Expectation::Refuse("UnknownCriticalExtension".to_string()),
+        );
+        assert_eq!(
+            expectation(&both, &case(4, None)),
+            Expectation::RefuseVersion {
+                expected: 3,
+                found: 4
+            },
+        );
+        // The order the formats are listed in does not decide which is newest.
+        assert_eq!(
+            expectation(&[3, 2], &case(4, None)),
+            Expectation::RefuseVersion {
+                expected: 3,
+                found: 4
+            },
+        );
     }
 
     #[test]

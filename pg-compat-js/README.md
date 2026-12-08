@@ -8,10 +8,12 @@ A red run means a wire change is not additive: containers produced after it
 ships would be unreadable by the SDK versions external consumers are already
 pinned to.
 
-The set also holds format-3 containers, which every published reader predates
-([#341]). Each reader must refuse those with a version error, in its child
-process, and must not die on them. `pg-compat/README.md` ("Opening and
-refusing") has the rule; `src/expectation.mjs` is this package's copy of it.
+The set also holds format-3 containers ([#341]). A reader that predates the
+format must refuse those with a version error, in its child process, and must
+not die on them. `@e4a/pg-wasm` 0.7.1 opens the format, so it must open them
+and refuse the ones the manifest says to refuse. `pg-compat/README.md`
+("Opening and refusing") has the rule; `src/expectation.mjs` is this package's
+copy of it.
 
 The Rust half is [`pg-compat`](../pg-compat), which does the same with published
 `pg-core` releases and documents the artifact layout the two halves share.
@@ -42,16 +44,18 @@ a single case by hand:
 
 ```sh
 node pg-compat-js/bin/pg-compat-case.mjs \
-  "$PWD/target/wire-compat/artifacts" '@e4a/pg-wasm@0.6.13' mem
+  "$PWD/target/wire-compat/artifacts" '@e4a/pg-wasm@0.6.16' mem
 ```
 
 The gate is three tests in `test/wire-compat.test.mjs`: that the support window
-covers every case, that the readers open the cases in the format they speak,
-and that they refuse the cases in a format they predate. A refusal passes only
-when the reader threw `wrong version, expected: 2, found: 3` for every
-recipient and the child exited 0 saying so. A child that died, a reader that
-opened the case, and one that threw anything else are each failures, reported
-as what they are (`refusalFailures` in `src/failures.mjs`).
+covers every case, that the readers open the cases in the formats they open,
+and that they refuse the cases they must refuse. For a case in a format the
+reader predates, a refusal passes only when the reader threw `wrong version,
+expected: 2, found: 3` for every recipient and the child exited 0 saying so.
+For a case the manifest gives a `refusal`, a reader that opens its format has
+to throw that error's message. A child that died, a reader that opened the
+case, and one that threw anything else are each failures, reported as what
+they are (`refusalFailures` in `src/failures.mjs`).
 
 `npm test` runs three things besides the gate itself: the reporting logic
 (`test/failures.test.mjs`), the refusals that stop a set this reader does not
@@ -65,7 +69,8 @@ broken harness also satisfies, and so is one asserting that bad bytes do not.
 
 | reader | opens | refuses | notes |
 | --- | --- | --- | --- |
-| `@e4a/pg-wasm` 0.6.13 | every format-2 case | every format-3 case | both unsealers, so the only reader that covers memory mode |
+| `@e4a/pg-wasm` 0.7.1 | every format-2 case, and the format-3 cases that must open | the two format-3 cases with an unknown critical extension, by name | the only reader that opens format 3; listed ahead of its window, see `COMPATIBILITY.md` |
+| `@e4a/pg-wasm` 0.6.16 | every format-2 case | every format-3 case | both unsealers; the two `pg-wasm` rows are the readers that cover memory mode |
 | `@e4a/pg-js` 2.6.0 | the format-2 `stream*` cases | the format-3 stream cases | through `PostGuard#open`, the path consumers use |
 | `@e4a/pg-js` 1.11.0 | the format-2 `stream*` cases | the format-3 stream cases | same, one major back |
 
@@ -75,7 +80,7 @@ Two things about that table are worth knowing before reading a green run.
 `StreamUnsealer` whichever input mode it is given, so a memory-mode container
 comes back as `mode is not supported: InMemory { size: N }` — a typed refusal,
 not a wire break — and it does not write one either (`toBytes()` seals with
-`sealStream`). The memory-mode cases are therefore the `pg-wasm` reader's alone,
+`sealStream`). The memory-mode cases are therefore the `pg-wasm` readers' alone,
 and the gate prints which reader opened which case so that stays visible.
 
 `pg-js` 1.11.0 never reports a private signing policy. It throws away what
@@ -111,11 +116,11 @@ Steps 2 and 3 name the package and version twice, so the entry's `package` and
 either place is a red run rather than a gate that runs one package or version
 and labels it another.
 
-Set `wireVersion` on the entry when the reader speaks a container format other
-than format 2 (`VERSION_V3` in the published crates). Unlike the Rust half,
-which reads the constant out of the published crate, nothing on the JS side
-exports it, so it is declared here. A reader that speaks two formats, as the
-first release that opens format 3 will, needs it widened to a list.
+Set `wireVersions` on the entry when the reader opens anything other than
+format 2 alone (`VERSION_V3` in the published crates up to 0.6). Unlike the
+Rust half, which reads the constants out of the published crate, nothing on the
+JS side exports them, so the list is declared here. `@e4a/pg-wasm` 0.7.1 lists
+`[2, 3]`.
 
 ## Why there is a PKG stub
 

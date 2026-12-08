@@ -14,9 +14,10 @@ export const SUPPORTED_SCHEMA_VERSION = 2;
 export const ARTIFACTS_ENV = 'PG_COMPAT_ARTIFACTS';
 
 /**
- * The container format the readers in the support window speak (`VERSION_2`,
- * spelled `VERSION_V3` in the published crates). A case in any other format is
- * one they must refuse with a version error.
+ * The container format every reader in the support window opens (`VERSION_2`,
+ * spelled `VERSION_V3` in the published crates up to 0.6). A reader whose entry
+ * in `readers.mjs` lists nothing else opens this one alone, and must refuse a
+ * case in any other format with a version error.
  */
 export const WIRE_VERSION = 2;
 

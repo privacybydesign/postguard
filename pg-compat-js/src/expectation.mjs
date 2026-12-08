@@ -33,16 +33,26 @@ const REFUSAL_MESSAGES = {
 /**
  * What `reader` must do with `kase`.
  *
- * @param {{wireVersion: number}} reader
+ * A case in one of the formats the reader opens must open, or be refused with
+ * the error the manifest names. A case in any other format must be refused
+ * with a version error, and `expected` in it is the newest format the reader
+ * opens: that is what every release so far reports, the ones that open one
+ * format and the ones that open two.
+ *
+ * @param {{wireVersions: number[]}} reader
  * @param {{wireVersion: number, refusal?: string|null}} kase
  * @returns {{kind: 'open'} | {kind: 'refuseVersion', expected: number, found: number} |
  *   {kind: 'refuse', error: string}}
  */
 export function expectation(reader, kase) {
-  // A reader stops at the version field of a format it does not speak, before
+  // A reader stops at the version field of a format it does not open, before
   // it could tell anything else the manifest says about the case.
-  if (kase.wireVersion !== reader.wireVersion) {
-    return { kind: 'refuseVersion', expected: reader.wireVersion, found: kase.wireVersion };
+  if (!reader.wireVersions.includes(kase.wireVersion)) {
+    return {
+      kind: 'refuseVersion',
+      expected: Math.max(...reader.wireVersions),
+      found: kase.wireVersion,
+    };
   }
   if (kase.refusal) return { kind: 'refuse', error: kase.refusal };
   return { kind: 'open' };
@@ -56,7 +66,7 @@ export function describeExpectation(want) {
   if (want.kind === 'refuseVersion') {
     return (
       `with "wrong version, expected: ${want.expected}, found: ${want.found}": the container ` +
-      `is format ${want.found} and this reader speaks ${want.expected}`
+      `is format ${want.found} and the newest format this reader opens is ${want.expected}`
     );
   }
   if (want.kind === 'refuse') return `with ${want.error}`;

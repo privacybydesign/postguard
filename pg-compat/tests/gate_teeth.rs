@@ -10,11 +10,16 @@
 //! guards the newer of the two assertions: the JS half has compared the
 //! recovered sender policy since #261, the Rust half only since #355.
 //!
-//! The refusal half (#341) gets the same treatment: a format-3 case must be
-//! refused with *the* version error, so a case the reader opens, and one it
-//! refuses with another error, each have to come back as a failure. The third
-//! outcome, a reader that dies, cannot be provoked from bytes the sealer did not
-//! sign, so `src/lib.rs`'s unit tests pin it with a child that aborts.
+//! The refusal half (#341) gets the same treatment: a reader that predates
+//! format 3 must refuse a format-3 case with *the* version error, so a case the
+//! reader opens, and one it refuses with another error, each have to come back
+//! as a failure. The third outcome, a reader that dies, cannot be provoked from
+//! bytes the sealer did not sign, so `src/lib.rs`'s unit tests pin it with a
+//! child that aborts.
+//!
+//! A reader that opens format 3 is held to the manifest's `refusal` instead,
+//! and gets the same two teeth: a container it opens where the manifest says
+//! refuse, and one it refuses with an error other than the one named.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -83,6 +88,44 @@ fn newest_reader() -> String {
     let reader = readers.first().expect("no published readers configured");
 
     reader.version.to_string()
+}
+
+/// The newest pin that predates container format 3, for the teeth of the
+/// version refusal: a reader that opens format 3 has no version to refuse here.
+fn newest_reader_that_predates_format_3() -> String {
+    readers()
+        .into_iter()
+        .find(|r| !r.wire_versions.contains(&3))
+        .expect("no pinned reader predates format 3, so nothing tests the version refusal")
+        .version
+        .to_string()
+}
+
+/// The newest pin that opens container format 3, for the teeth of the
+/// manifest's `refusal`.
+fn newest_reader_that_opens_format_3() -> String {
+    readers()
+        .into_iter()
+        .find(|r| r.wire_versions.contains(&3))
+        .expect("no pinned reader opens format 3, so nothing tests the named refusal")
+        .version
+        .to_string()
+}
+
+/// Set the `refusal` the manifest names for one case.
+fn set_refusal(dir: &Path, name: &str, refusal: Option<&str>) {
+    edit_manifest(dir, |manifest| {
+        let case = manifest["cases"]
+            .as_array_mut()
+            .expect("the manifest has no case list")
+            .iter_mut()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("the manifest has no case named {name}"));
+        case["refusal"] = match refusal {
+            Some(refusal) => serde_json::Value::from(refusal),
+            None => serde_json::Value::Null,
+        };
+    });
 }
 
 fn scratch() -> PathBuf {
@@ -208,7 +251,7 @@ fn relabel(dir: &Path, name: &str, wire_version: u16) {
 /// the gate was told, and the gate has to notice the difference.
 #[test]
 fn a_case_the_reader_opens_where_it_must_refuse_is_reported() {
-    let version = newest_reader();
+    let version = newest_reader_that_predates_format_3();
 
     with_damaged_set(
         "opened-not-refused",
@@ -238,7 +281,7 @@ fn a_case_the_reader_opens_where_it_must_refuse_is_reported() {
 /// reason the format did not give it.
 #[test]
 fn a_newer_format_refused_with_another_error_is_reported() {
-    let version = newest_reader();
+    let version = newest_reader_that_predates_format_3();
 
     with_damaged_set(
         "refused-with-another-error",
@@ -275,7 +318,7 @@ fn a_newer_format_refused_with_another_error_is_reported() {
 /// a manifest that says 4 must not be satisfied by a reader that found 3.
 #[test]
 fn a_version_error_about_another_version_is_reported() {
-    let version = newest_reader();
+    let version = newest_reader_that_predates_format_3();
 
     with_damaged_set(
         "version-error-about-another-version",
@@ -294,6 +337,109 @@ fn a_version_error_about_another_version_is_reported() {
                 failures
                     .iter()
                     .all(|f| f.contains("found: 3") && f.contains("found: 4")),
+                "{failures:?}",
+            );
+        },
+    );
+}
+
+/// A reader that opens format 3 and lets through a container the manifest
+/// says it must refuse is a failure. A well-formed format-3 container the
+/// manifest marks as carrying a refusal is the reachable version of that: the
+/// reader opens it, which is right for the bytes and wrong for what the gate
+/// was told.
+#[test]
+fn a_format_3_case_the_reader_opens_where_the_manifest_says_refuse_is_reported() {
+    let version = newest_reader_that_opens_format_3();
+
+    with_damaged_set(
+        "format-3-opened-not-refused",
+        |dir| set_refusal(dir, "format3-mem", Some("UnknownCriticalExtension")),
+        |dir| {
+            let failures = run_refusal_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                &case(dir, "format3-mem"),
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures.iter().all(|f| f
+                    .contains("opened, where it must be refused (with UnknownCriticalExtension)")),
+                "{failures:?}",
+            );
+        },
+    );
+}
+
+/// The error the manifest names, not any error. The critical-extension
+/// container is refused, and a manifest that names another variant must not be
+/// satisfied by that.
+#[test]
+fn a_format_3_case_refused_with_another_error_than_the_manifest_names_is_reported() {
+    let version = newest_reader_that_opens_format_3();
+
+    with_damaged_set(
+        "format-3-refused-with-another-error",
+        |dir| {
+            set_refusal(
+                dir,
+                "format3-stream-critical-extension",
+                Some("SuiteNotSupported"),
+            )
+        },
+        |dir| {
+            let failures = run_refusal_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                &case(dir, "format3-stream-critical-extension"),
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures
+                    .iter()
+                    .all(|f| f.contains("with UnknownCriticalExtension")
+                        && f.contains("(with SuiteNotSupported)")),
+                "{failures:?}",
+            );
+            assert!(
+                failures.iter().all(|f| !f.contains(REFUSED_CLEANLY)),
+                "{failures:?}"
+            );
+        },
+    );
+}
+
+/// The opening half for format 3: a reader that opens it must not pass on a
+/// container it cannot read. The critical-extension container with its
+/// `refusal` removed from the manifest is one the reader is told to open and
+/// does not.
+#[test]
+fn a_format_3_case_the_reader_cannot_open_is_reported() {
+    let version = newest_reader_that_opens_format_3();
+
+    with_damaged_set(
+        "format-3-not-opened",
+        |dir| set_refusal(dir, "format3-mem-critical-extension", None),
+        |dir| {
+            let failures = run_case(
+                Path::new(CASE_RUNNER),
+                dir,
+                &scratch(),
+                &version,
+                "format3-mem-critical-extension",
+            );
+
+            assert_eq!(failures.len(), 2, "one per recipient: {failures:?}");
+            assert!(
+                failures
+                    .iter()
+                    .all(|f| f.contains("unknown critical header extension")),
                 "{failures:?}",
             );
         },
