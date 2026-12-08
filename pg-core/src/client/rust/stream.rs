@@ -6,6 +6,7 @@ use crate::artifacts::{PublicKey, SigningKeyExt, UserSecretKey, VerifyingKey};
 use crate::client::*;
 use crate::error::Error;
 use crate::identity::{EncryptionPolicy, Policy};
+use crate::util::preamble_checked;
 use ibe::kem::cgw_kv::CGWKV;
 use ibs::gg::{Identity, Signature, Signer, Verifier, SIG_BYTES};
 

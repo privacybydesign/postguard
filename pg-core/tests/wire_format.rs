@@ -21,7 +21,8 @@ use pg_core::artifacts::{UserSecretKey, VerifyingKey};
 use pg_core::client::rust::UnsealerMemoryConfig;
 use pg_core::client::Unsealer;
 use pg_core::consts::{
-    PREAMBLE_SIZE, PRELUDE, PRELUDE_SIZE, VERSION_0, VERSION_1, VERSION_2, VERSION_SIZE,
+    EXTENSION_CRITICAL, PREAMBLE_SIZE, PREAMBLE_SIZE_3, PRELUDE, PRELUDE_SIZE, SUITE_SIZE,
+    VERSION_0, VERSION_1, VERSION_2, VERSION_3, VERSION_SIZE,
 };
 use pg_core::kem::cgw_kv::CGWKV;
 
@@ -79,6 +80,18 @@ fn wire_constants_are_pinned() {
     assert_eq!(VERSION_1, 1, "VERSION_1 changed");
     assert_eq!(VERSION_2, 2, "VERSION_2 changed");
     assert_eq!(PREAMBLE_SIZE, 10, "preamble layout changed");
+}
+
+/// The same, for format 3. No format-3 golden fixture is committed yet, so these literals are
+/// what holds its preamble in place: version at 4..6 as in every format, then the suite, then
+/// the header length.
+#[test]
+fn format_3_wire_constants_are_pinned() {
+    assert_eq!(VERSION_3, 3, "VERSION_3 changed");
+    assert_eq!(VERSION_SIZE, 2, "version field size changed");
+    assert_eq!(SUITE_SIZE, 2, "suite field size changed");
+    assert_eq!(PREAMBLE_SIZE_3, 12, "format-3 preamble layout changed");
+    assert_eq!(EXTENSION_CRITICAL, 0x8000, "critical-extension bit changed");
 }
 
 /// Each version constant is named after the wire value it holds, and the

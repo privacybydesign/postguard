@@ -26,6 +26,23 @@ pub const VERSION_1: u16 = 1;
 /// The binary header format is defined by Bincode.
 pub const VERSION_2: u16 = 2;
 
+/// Version 3.
+///
+/// The same cryptography as [`VERSION_2`], applied to more of the container. The preamble carries
+/// a ciphersuite identifier after the version (see [`PREAMBLE_SIZE_3`]), the header carries the
+/// nonce as a length-prefixed byte string and an extension map, and each element is authenticated
+/// over everything before it on the wire:
+///
+/// | element              | covers                                                  |
+/// |----------------------|---------------------------------------------------------|
+/// | header signature     | preamble ‖ header                                       |
+/// | AEAD associated data | preamble ‖ header ‖ header-signature block              |
+/// | message signature    | preamble ‖ header ‖ header-signature block ‖ message    |
+///
+/// Implemented for in-memory containers; streaming containers are still format 2. A sealer writes
+/// it only when asked to, and the default is still [`VERSION_2`].
+pub const VERSION_3: u16 = 3;
+
 /// Deprecated alias for [`VERSION_0`].
 #[deprecated(note = "the name is one higher than the wire value it holds; use VERSION_0")]
 pub const VERSION_V1: u16 = VERSION_0;
@@ -70,12 +87,32 @@ pub const MAX_SIG_SIZE: usize = 8 * 1024;
 /// The maximum size of symmetric segments (4 MiB).
 pub const MAX_SYMMETRIC_CHUNK_SIZE: u32 = 1024 * 1024 * 4;
 
-/// The preamble contains the following bytes:
+/// The size of the ciphersuite identifier in a [`VERSION_3`] preamble.
+pub const SUITE_SIZE: usize = core::mem::size_of::<u16>();
+
+/// The [`VERSION_2`] preamble contains the following bytes:
 /// * Prelude: 4 bytes,
 /// * Version identifier: 2 bytes,
 /// * Size of header: 4 bytes,
 /// * Totalling: 4 + 2 + 4 = 10 bytes.
 pub const PREAMBLE_SIZE: usize = PRELUDE_SIZE + VERSION_SIZE + HEADER_SIZE_SIZE;
+
+/// The [`VERSION_3`] preamble contains the following bytes:
+/// * Prelude: 4 bytes,
+/// * Version identifier: 2 bytes,
+/// * Ciphersuite identifier: 2 bytes,
+/// * Size of header: 4 bytes,
+/// * Totalling: 4 + 2 + 2 + 4 = 12 bytes.
+///
+/// The version identifier sits at bytes 4..6 in every format, so a reader can tell which preamble
+/// it is reading before it knows anything else.
+pub const PREAMBLE_SIZE_3: usize = PRELUDE_SIZE + VERSION_SIZE + SUITE_SIZE + HEADER_SIZE_SIZE;
+
+/// The bit that marks a [`VERSION_3`] header extension as critical.
+///
+/// A reader that meets a critical extension it does not know refuses the container. One that
+/// meets an unknown extension without this bit ignores it.
+pub const EXTENSION_CRITICAL: u16 = 0x8000;
 
 /// Default size of symmetric encryption segments, if in streaming mode.
 ///
