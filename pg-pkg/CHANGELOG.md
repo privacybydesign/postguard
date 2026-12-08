@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.19](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.18...pg-pkg-v0.6.19) - 2026-12-08
+
+### Other
+
+- updated the following local packages: pg-core
+
 ## [0.6.18](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.17...pg-pkg-v0.6.18) - 2026-12-08
 
 ### Other

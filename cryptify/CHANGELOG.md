@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.52](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.51...cryptify-v0.1.52) - 2026-12-08
+
+### Added
+
+- *(pg-core, pg-wasm)* add Error::SenderMismatch, rename the pre-decrypt sender to claimed_sender and remove skipEncryption ([#531](https://github.com/privacybydesign/postguard/pull/531))
+
 ## [0.1.51](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.50...cryptify-v0.1.51) - 2026-12-08
 
 ### Other
