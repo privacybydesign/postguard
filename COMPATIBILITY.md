@@ -46,13 +46,21 @@ later release drops that ability, and there is no expiry on it. A container
 that cannot be opened fails with a typed error, never silently.
 
 The guarantee starts at container format `VERSION_2` (bincode header,
-[`pg-core/src/consts.rs`](pg-core/src/consts.rs)), which is the only format
-current readers accept. `VERSION_0` (Kiltz-Vahlis-1) and `VERSION_1`
-(MessagePack header) predate this document and were dropped before it;
-`preamble_checked` rejects both with `Error::IncorrectVersion`. Each constant
-is named after the wire value it holds; the older `VERSION_V1`/`VERSION_V2`/
-`VERSION_V3` names, which counted from one, are deprecated aliases and go at
-the next major.
+[`pg-core/src/consts.rs`](pg-core/src/consts.rs)). `VERSION_0`
+(Kiltz-Vahlis-1) and `VERSION_1` (MessagePack header) predate this document
+and were dropped before it; readers reject both with
+`Error::IncorrectVersion`. Each constant is named after the wire value it
+holds; the older `VERSION_V1`/`VERSION_V2`/`VERSION_V3` names, which counted
+from one, are deprecated aliases and go at the next major.
+
+`VERSION_3` is under the guarantee too, since 2026-12-08. `pg-core` and
+`@e4a/pg-wasm` 0.7.0 open it in memory mode, and 0.7.1 opens it in streaming
+mode as well, so no later release may stop opening a format-3 container, and
+the layout is fixed as those two releases read it. 0.7.0 is the one release
+that opens only half of it: it refuses a format-3 stream with
+`Error::IncorrectVersion`. No sealer writes format 3 unless its caller asks
+for it (`Sealer::with_version`), and `pg-wasm`, `pg-ffi`, `pg-cli` and
+cryptify do not ask.
 
 Format changes roll out readers first. Read support ships in one release and
 the write default flips a major later, so nothing gets written that the
