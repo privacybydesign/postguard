@@ -180,6 +180,128 @@ else
   failures=$((failures + 1))
 fi
 
+# A break the base already declared. pg-core is compared against the last
+# published release, so once a `!` commit is on the base every later change
+# shows that break again, and none of them made it. The gate reads the commits
+# since the last pg-core release tag on SEMVER_BASE_REV to tell. It runs here
+# in a throwaway repository, which works because cargo is stubbed: all the gate
+# takes from the repository is its history.
+repo="$tmp/repo"
+mkdir "$repo"
+commit() {
+  local subject=$1 path=$2
+  mkdir -p "$repo/$(dirname "$path")"
+  echo "$subject" >>"$repo/$path"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m "$subject"
+}
+branch() {
+  git -C "$repo" checkout -q -b "$1" pg-core-v0.6.16
+}
+git -C "$repo" init -q
+git -C "$repo" config user.email test@example.com
+git -C "$repo" config user.name test
+commit "chore: init" pg-core/Cargo.toml
+commit "feat(pg-core)!: a break the last release already shipped" pg-core/src/old.rs
+commit "chore: release" pg-core/Cargo.toml
+git -C "$repo" tag -a pg-core-v0.6.16 -m pg-core-v0.6.16
+branch clean
+commit "fix(pg-core): a fix" pg-core/src/fix.rs
+branch declared
+commit "feat(pg-core)!: seal container format 3" pg-core/src/seal.rs
+commit "test(compat): add format-3 vectors" pg-core/tests/vectors.rs
+branch unscoped
+commit "feat!: drop a constant" pg-core/src/consts.rs
+branch elsewhere
+commit "feat(pg-pkg)!: drop a route" pg-pkg/src/routes.rs
+branch lookalike
+commit "fix(pg-core): refuse it, and say so!: loudly" pg-core/src/refuse.rs
+
+untagged="$tmp/untagged"
+mkdir "$untagged"
+git -C "$untagged" init -q
+git -C "$untagged" config user.email test@example.com
+git -C "$untagged" config user.name test
+echo x >"$untagged/x"
+git -C "$untagged" add -A
+git -C "$untagged" commit -q -m "feat(pg-core)!: a break with no release before it"
+
+run_gate_in() {
+  local dir=$1
+  shift
+  argv_dir=$(mktemp -d "$tmp/argv.XXXXXX")
+  set +e
+  gate_out=$(cd "$dir" && env PATH="$stubs:$PATH" STUB_ARGV_DIR="$argv_dir" "$@" "$gate" 2>&1)
+  gate_status=$?
+  set -e
+}
+
+# What both invocations were handed as --release-type: its value, `none`, or
+# `mixed` if they disagree.
+release_type_passed() {
+  local crate value seen=
+  for crate in pg_core pg_wasm; do
+    value=$(grep -x -A1 -- '--release-type' "$argv_dir/$crate.argv" | tail -n1 || true)
+    [[ -n $value ]] || value=none
+    if [[ -z $seen ]]; then
+      seen=$value
+    elif [[ $seen != "$value" ]]; then
+      seen=mixed
+    fi
+  done
+  echo "$seen"
+}
+
+echo "the base declares a pg-core break that is not released yet"
+run_gate_in "$repo" SEMVER_BASE_REV=declared
+check "exit status" 0 "$gate_status"
+check "release type" major "$(release_type_passed)"
+check_says "names the commit that declared it" "feat(pg-core)!: seal container format 3"
+check_silent_about "does not name the commits that declared nothing" "add format-3 vectors"
+
+echo "the base declares it with an unscoped subject"
+run_gate_in "$repo" SEMVER_BASE_REV=unscoped
+check "release type" major "$(release_type_passed)"
+
+# The other half, and the one that matters: everything below must still be
+# checked, or the gate is off for every pull request.
+echo "the base declares nothing, and pg-core breaks (100)"
+run_gate_in "$repo" SEMVER_BASE_REV=clean STUB_EXIT_PG_CORE=100
+check "exit status" 1 "$gate_status"
+check "release type" none "$(release_type_passed)"
+check_says "names the crate" "Breaking public-API changes in: pg-core"
+check_silent_about "does not count the break the last release shipped" "already shipped"
+
+# release-plz bumps pg-core on the commits that touch pg-core, so a `!` on a
+# commit that does not is no major release of it.
+echo "the base declares a break that does not touch pg-core"
+run_gate_in "$repo" SEMVER_BASE_REV=elsewhere STUB_EXIT_PG_CORE=100
+check "exit status" 1 "$gate_status"
+check "release type" none "$(release_type_passed)"
+
+echo "a '!:' later in the subject is not a declaration"
+run_gate_in "$repo" SEMVER_BASE_REV=lookalike STUB_EXIT_PG_CORE=100
+check "exit status" 1 "$gate_status"
+check "release type" none "$(release_type_passed)"
+
+echo "an explicit SEMVER_RELEASE_TYPE is passed through as given"
+run_gate_in "$repo" SEMVER_BASE_REV=declared SEMVER_RELEASE_TYPE=minor
+check "release type" minor "$(release_type_passed)"
+
+# Undetermined is not "the base declares a break". The gate says so and checks
+# as it does without a base, so a break is still reported.
+echo "SEMVER_BASE_REV does not resolve"
+run_gate_in "$repo" SEMVER_BASE_REV=no-such-revision STUB_EXIT_PG_CORE=100
+check "exit status" 1 "$gate_status"
+check "release type" none "$(release_type_passed)"
+check_says "says it could not tell" "Could not read the commits since the last pg-core release"
+
+echo "no pg-core release tag is reachable from the base"
+run_gate_in "$untagged" SEMVER_BASE_REV=HEAD STUB_EXIT_PG_CORE=100
+check "exit status" 1 "$gate_status"
+check "release type" none "$(release_type_passed)"
+check_says "says it could not tell" "Could not read the commits since the last pg-core release"
+
 # `cd "$(git rev-parse --show-toplevel)"` does not abort here: the substitution
 # fails but `cd ""` succeeds, so the gate went on to check relative manifest
 # paths against whatever the CWD happened to be. Assert on cargo never being

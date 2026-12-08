@@ -6,9 +6,12 @@ on:
     # `edited` included for base retargets (e.g. a stacked PR's base merging):
     # the path filter's verdict depends on the base, and without `edited` a stale
     # verdict stays attached to the unchanged head sha.
+    #
+    # No `branches:` filter. With one on `main`, a pull request stacked on
+    # another ran none of these jobs until its base merged, while Delivery,
+    # API diff and Status checks ran and passed on it: every check green, and
+    # no test, wire-compat or semver run behind them.
     types: [opened, synchronize, reopened, edited]
-    branches:
-      - main
   workflow_dispatch:
 
 name: Continuous integration
@@ -413,7 +416,9 @@ jobs:
       # through the environment rather than interpolated into the script, so a
       # PR title cannot inject shell.
       #
-      # The title `!` is the only accepted declaration. A `BREAKING CHANGE:`
+      # The title `!` is the only declaration a pull request can make for
+      # itself. (One already made by a commit on its base counts too; the check
+      # step below hands the script the base for that.) A `BREAKING CHANGE:`
       # footer in the PR *body* is deliberately not accepted: this repo's
       # squash_merge_commit_message is COMMIT_MESSAGES, so the body never reaches
       # the squashed commit, and release-plz reads commits. Honouring a body-only
@@ -433,11 +438,17 @@ jobs:
             echo "No '!' in the PR title; any breaking change will fail the gate."
           fi
 
+      # The base sha as well: once a `!` commit that touches pg-core is on the
+      # base, every later pull request shows that break against the published
+      # release until the major ships. The script reads the base's commits
+      # since the last pg-core release and takes such a commit as declared, so
+      # those pull requests are not red for a break they did not make.
       - name: Check the public API
         if: steps.changes.outputs.api == 'true'
         shell: bash
         env:
           SEMVER_RELEASE_TYPE: ${{ steps.declared.outputs.release_type }}
+          SEMVER_BASE_REV: ${{ github.event.pull_request.base.sha }}
         run: ./scripts/semver-checks.sh
   # The Node half of the same gate (#261): the containers wire-compat-rust
   # sealed must also open with the published npm readers in COMPATIBILITY.md's

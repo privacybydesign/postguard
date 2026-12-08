@@ -6,12 +6,23 @@
 # A breaking change to either surface fails this script unless the change is
 # declared as breaking. Versions in this repo are bumped by release-plz, not by
 # the PR that makes the change, so the declaration is the `!` in the
-# conventional-commit PR title, and only that: release-plz reads commit
+# conventional-commit PR title, and never a footer: release-plz reads commit
 # messages, and this repo squash-merges with squash_merge_commit_message =
 # COMMIT_MESSAGES, so a `BREAKING CHANGE:` footer written in the PR body never
 # reaches the commit release-plz reads. The footer is useful prose for the
 # changelog; it is not the declaration. CI translates the title marker into
 # SEMVER_RELEASE_TYPE=major; see .github/workflows/build.yml.
+#
+# A break the base already declared counts too. pg-core is compared against the
+# last published release, so once a `!` commit that touches pg-core is on the
+# base, every later change shows that same break until the major ships: the
+# next pull request in a stack, a dependency bump, the follow-up that adds only
+# tests. Those are not undeclared breaks. release-plz reads the same commits and
+# will cut the major whatever this one is titled. So with SEMVER_BASE_REV set
+# and no SEMVER_RELEASE_TYPE, the commits between the last pg-core release tag
+# and that revision are read, and one such subject is taken as the declaration.
+# Until that release is published, a further break needs no `!` of its own to
+# pass; the pending major covers it.
 #
 # Usage:
 #   scripts/semver-checks.sh
@@ -24,6 +35,12 @@
 #                         0 pass, 253 skip`). It also reaches both invocations
 #                         below, so a `!` declared for a pg-wasm break passes any
 #                         unrelated pg-core break in the same PR as well.
+#   SEMVER_BASE_REV       The revision this change lands on: the pull request's
+#                         base sha in CI, unset by default. Read only when
+#                         SEMVER_RELEASE_TYPE is empty. If it does not resolve,
+#                         or no pg-core release tag is reachable from it, the
+#                         gate says so and checks as if it were unset, which is
+#                         the stricter of the two.
 #   SEMVER_WASM_BASELINE  Git revision pg-wasm is compared against.
 #                         Default: origin/main. pg-wasm is not on crates.io, so
 #                         there is no registry baseline to fetch.
@@ -48,6 +65,33 @@ if [[ -n "${SEMVER_RELEASE_TYPE:-}" ]]; then
   release_type=(--release-type "$SEMVER_RELEASE_TYPE")
 fi
 wasm_baseline="${SEMVER_WASM_BASELINE:-origin/main}"
+
+# The subjects of the commits on $1 that declare a pg-core break not yet
+# released: a conventional-commit `!`, on a commit that touches pg-core, since
+# the last pg-core release tag reachable from $1. Returns 2 when that cannot be
+# determined, which is not the same as there being none.
+declared_on_base() {
+  local base=$1 tag subjects
+  git rev-parse --verify --quiet "${base}^{commit}" >/dev/null || return 2
+  tag=$(git describe --tags --match 'pg-core-v*' --abbrev=0 "$base" 2>/dev/null) || return 2
+  subjects=$(git log --format=%s "${tag}..${base}" -- pg-core) || return 2
+  grep -E '^[a-zA-Z]+(\([^)]*\))?!: ' <<<"$subjects" || true
+}
+
+if [[ ${#release_type[@]} -eq 0 && -n "${SEMVER_BASE_REV:-}" ]]; then
+  if on_base=$(declared_on_base "$SEMVER_BASE_REV"); then
+    if [[ -n $on_base ]]; then
+      echo "The base already declares a pg-core break that is not released yet:"
+      printf '%s\n' "$on_base" | sed 's/^/  /'
+      echo "The next release is a major either way, so a major bump is allowed."
+      release_type=(--release-type major)
+    fi
+  else
+    echo "Could not read the commits since the last pg-core release on" >&2
+    echo "'${SEMVER_BASE_REV}', so a break the base already declared will be" >&2
+    echo "reported as this change's own." >&2
+  fi
+fi
 
 if ! command -v cargo-semver-checks >/dev/null; then
   echo "cargo-semver-checks is not installed: cargo install cargo-semver-checks --locked" >&2

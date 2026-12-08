@@ -534,6 +534,52 @@ fn a_retitled_or_retargeted_pr_still_re_runs_the_gates() {
     );
 }
 
+/// A pull request stacked on another is a pull request too.
+///
+/// With `branches: [main]` under `pull_request`, none of this workflow's jobs
+/// ran on a pull request whose base was another branch. The other workflows
+/// have no such filter, so those pull requests still showed a full column of
+/// green checks: Docker builds, API diff, the title lint, `Status checks
+/// passed`. Six of the seven pull requests of the format-3 stack (#527 to
+/// #532) were reviewed and approved that way, with no test, wire-compat or
+/// semver run on any of them. The gates would have run once each base merged
+/// and the pull request retargeted, which is after the review they exist to
+/// inform.
+#[test]
+fn the_gates_run_on_a_pull_request_whatever_its_base() {
+    let workflow = workflow(BUILD_WORKFLOW);
+    let triggers = workflow
+        .split_once("\njobs:\n")
+        .expect("no top-level `jobs:`")
+        .0;
+
+    let pull_request: Vec<&str> = triggers
+        .lines()
+        .skip_while(|line| line.trim_end() != "  pull_request:")
+        .skip(1)
+        .take_while(|line| line.starts_with("    ") || line.trim().is_empty())
+        .map(str::trim)
+        .collect();
+
+    assert!(
+        pull_request.iter().any(|line| line.starts_with("types:")),
+        "could not find the `pull_request` trigger's own block in {BUILD_WORKFLOW}",
+    );
+
+    let filters: Vec<&&str> = pull_request
+        .iter()
+        .filter(|line| line.starts_with("branches:") || line.starts_with("branches-ignore:"))
+        .collect();
+
+    assert!(
+        filters.is_empty(),
+        "the `pull_request` trigger filters on the base branch again ({filters:?}). A pull \
+         request stacked on another then runs none of these jobs while every other workflow \
+         reports green on it, so it gets reviewed and approved with no test, wire-compat or \
+         semver run behind its checks",
+    );
+}
+
 /// The seal half: the filter that decides when it runs, the `push` override
 /// that stops the filter answering the wrong question, and the two commands
 /// that are the gate.
@@ -664,9 +710,18 @@ fn the_semver_gate_still_calls_the_script_this_repo_pins() {
         "semver-checks no longer passes SEMVER_RELEASE_TYPE from the declaration step, so \
          either every breaking change fails the gate or none of them do",
     );
+    assert!(
+        check.contains("SEMVER_BASE_REV: ${{ github.event.pull_request.base.sha }}"),
+        "semver-checks no longer passes the pull request's base sha, so the script cannot \
+         see a break the base already declared. From the first `!` commit on `main` until \
+         that major is published, every pull request that touches pg-core is then red for \
+         a break it did not make",
+    );
 
-    // The `!` in the PR *title* is the only accepted declaration, and this is
-    // where that is enforced. A body-only `BREAKING CHANGE:` footer must never
+    // The `!` in the PR *title* is the only declaration a pull request can
+    // make for itself, and this is where that is enforced. (A `!` already on a
+    // commit of its base counts too; that is the SEMVER_BASE_REV assertion
+    // above.) A body-only `BREAKING CHANGE:` footer must never
     // be honoured: this repo squash-merges with COMMIT_MESSAGES, so the body
     // never reaches the commit release-plz reads, and a `fix(pg-core):` subject
     // would then cut a patch release of a break the gate had waved through.

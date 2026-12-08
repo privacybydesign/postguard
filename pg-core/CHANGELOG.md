@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.16...pg-core-v0.7.0) - 2026-12-08
+
+### Added
+
+- *(pg-core)* [**breaking**] seal and open container format 3 in memory mode ([#529](https://github.com/privacybydesign/postguard/pull/529))
+
+### Fixed
+
+- *(pg-core)* drop the no_std attribute the crate cannot honour ([#528](https://github.com/privacybydesign/postguard/pull/528))
+- *(pg-wasm)* drop the pg-core version requirement a minor release breaks ([#538](https://github.com/privacybydesign/postguard/pull/538))
+
+### Other
+
+- fail the build when a file is both tracked and gitignored ([#526](https://github.com/privacybydesign/postguard/pull/526))
+- run the gates on a pull request whatever its base ([#540](https://github.com/privacybydesign/postguard/pull/540))
+- let the semver gate pass a break the base already declared ([#539](https://github.com/privacybydesign/postguard/pull/539))
+
 ## [0.6.16](https://github.com/privacybydesign/postguard/compare/pg-core-v0.6.15...pg-core-v0.6.16) - 2026-12-01
 
 ### Other

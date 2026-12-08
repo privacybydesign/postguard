@@ -16,7 +16,11 @@ keywords = ["ibe", "encryption", "ecc"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pg-core = { path = "../pg-core", version = "0.6.0", features = ["web", "stream"] }
+# No `version`: cargo checks one against the path copy, pg-wasm is outside the
+# workspace so release-plz does not rewrite it, and the first pg-core release
+# to leave the range would stop this crate from resolving (see
+# pg-core/tests/wasm_dep.rs).
+pg-core = { path = "../pg-core", features = ["web", "stream"] }
 wasm-bindgen = { version = "0.2.104" }
 js-sys = "0.3"
 web-sys = "0.3"
