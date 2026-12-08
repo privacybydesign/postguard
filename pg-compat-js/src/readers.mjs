@@ -45,6 +45,7 @@ import { pgWasmReader } from './readers/pg-wasm.mjs';
  */
 export function readers() {
   return [
+    { ...pgWasmReader({ version: '0.8.0', specifier: 'pg-wasm-0-8-0' }), wireVersions: [2, 3] },
     { ...pgWasmReader({ version: '0.7.1', specifier: 'pg-wasm-0-7-1' }), wireVersions: [2, 3] },
     pgWasmReader({ version: '0.6.16', specifier: 'pg-wasm-0-6-16' }),
     pgJsReader({ version: '2.6.0', specifier: 'pg-js-2-6-0', surfacesUnsealResult: true }),
