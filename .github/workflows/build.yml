@@ -6,9 +6,12 @@ on:
     # `edited` included for base retargets (e.g. a stacked PR's base merging):
     # the path filter's verdict depends on the base, and without `edited` a stale
     # verdict stays attached to the unchanged head sha.
+    #
+    # No `branches:` filter. With one on `main`, a pull request stacked on
+    # another ran none of these jobs until its base merged, while Delivery,
+    # API diff and Status checks ran and passed on it: every check green, and
+    # no test, wire-compat or semver run behind them.
     types: [opened, synchronize, reopened, edited]
-    branches:
-      - main
   workflow_dispatch:
 
 name: Continuous integration

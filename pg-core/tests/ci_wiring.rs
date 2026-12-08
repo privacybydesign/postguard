@@ -515,6 +515,52 @@ fn a_retitled_or_retargeted_pr_still_re_runs_the_gates() {
     );
 }
 
+/// A pull request stacked on another is a pull request too.
+///
+/// With `branches: [main]` under `pull_request`, none of this workflow's jobs
+/// ran on a pull request whose base was another branch. The other workflows
+/// have no such filter, so those pull requests still showed a full column of
+/// green checks: Docker builds, API diff, the title lint, `Status checks
+/// passed`. Six of the seven pull requests of the format-3 stack (#527 to
+/// #532) were reviewed and approved that way, with no test, wire-compat or
+/// semver run on any of them. The gates would have run once each base merged
+/// and the pull request retargeted, which is after the review they exist to
+/// inform.
+#[test]
+fn the_gates_run_on_a_pull_request_whatever_its_base() {
+    let workflow = workflow(BUILD_WORKFLOW);
+    let triggers = workflow
+        .split_once("\njobs:\n")
+        .expect("no top-level `jobs:`")
+        .0;
+
+    let pull_request: Vec<&str> = triggers
+        .lines()
+        .skip_while(|line| line.trim_end() != "  pull_request:")
+        .skip(1)
+        .take_while(|line| line.starts_with("    ") || line.trim().is_empty())
+        .map(str::trim)
+        .collect();
+
+    assert!(
+        pull_request.iter().any(|line| line.starts_with("types:")),
+        "could not find the `pull_request` trigger's own block in {BUILD_WORKFLOW}",
+    );
+
+    let filters: Vec<&&str> = pull_request
+        .iter()
+        .filter(|line| line.starts_with("branches:") || line.starts_with("branches-ignore:"))
+        .collect();
+
+    assert!(
+        filters.is_empty(),
+        "the `pull_request` trigger filters on the base branch again ({filters:?}). A pull \
+         request stacked on another then runs none of these jobs while every other workflow \
+         reports green on it, so it gets reviewed and approved with no test, wire-compat or \
+         semver run behind its checks",
+    );
+}
+
 /// The seal half: the filter that decides when it runs, the `push` override
 /// that stops the filter answering the wrong question, and the two commands
 /// that are the gate.
