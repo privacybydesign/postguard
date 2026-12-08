@@ -53,14 +53,13 @@ and were dropped before it; readers reject both with
 holds; the older `VERSION_V1`/`VERSION_V2`/`VERSION_V3` names, which counted
 from one, are deprecated aliases and go at the next major.
 
-`VERSION_3` is under the guarantee in memory mode from `pg-core` 0.7.0,
-published 2026-12-08. That release and `@e4a/pg-wasm` 0.7.0 open a
-memory-mode format-3 container, so no later release may stop opening one, and
-the layout is fixed as 0.7.0 reads it. In streaming mode no published release
-opens format 3 yet. 0.7.0 refuses such a stream with
-`Error::IncorrectVersion`, and the guarantee starts for streaming mode with
-the first release that opens one. No sealer writes format 3 unless its caller
-asks for it (`Sealer::with_version`), and `pg-wasm`, `pg-ffi`, `pg-cli` and
+`VERSION_3` is under the guarantee too, since 2026-12-08. `pg-core` and
+`@e4a/pg-wasm` 0.7.0 open it in memory mode, and 0.7.1 opens it in streaming
+mode as well, so no later release may stop opening a format-3 container, and
+the layout is fixed as those two releases read it. 0.7.0 is the one release
+that opens only half of it: it refuses a format-3 stream with
+`Error::IncorrectVersion`. No sealer writes format 3 unless its caller asks
+for it (`Sealer::with_version`), and `pg-wasm`, `pg-ffi`, `pg-cli` and
 cryptify do not ask.
 
 Format changes roll out readers first. Read support ships in one release and
