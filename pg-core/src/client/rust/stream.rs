@@ -6,9 +6,8 @@ use crate::artifacts::{PublicKey, SigningKeyExt, UserSecretKey, VerifyingKey};
 use crate::client::*;
 use crate::error::Error;
 use crate::identity::{EncryptionPolicy, Policy};
-use crate::util::preamble_checked;
 use ibe::kem::cgw_kv::CGWKV;
-use ibs::gg::{Identity, Signature, Signer, Verifier, SIG_BYTES};
+use ibs::gg::{Identity, Signature, Verifier, SIG_BYTES};
 
 use aead::KeyInit;
 use aead_stream::{DecryptorBE32, EncryptorBE32};
@@ -34,6 +33,8 @@ pub struct SealerStreamConfig {
 #[derive(Debug)]
 pub struct UnsealerStreamConfig {
     segment_size: u32,
+    /// The associated data of every segment: empty in format 2, the whole prefix in format 3.
+    aad: Vec<u8>,
 }
 
 impl SealerConfig for SealerStreamConfig {}
@@ -65,6 +66,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
             header,
             pub_sign_key: crate::client::canonical_signing_key(pub_sign_key),
             priv_sign_key: None,
+            version: VERSION_2,
             config: SealerStreamConfig {
                 segment_size,
                 key,
@@ -91,25 +93,17 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin,
     {
-        w.write_all(&PRELUDE).await?;
-        w.write_all(&VERSION_2.to_be_bytes()).await?;
+        let framing::SealPrefix {
+            out: prefix,
+            aad_len,
+            mut signer,
+        } = framing::seal_prefix(self.version, &self.header, &self.pub_sign_key, self.rng, 0)?;
 
-        let header_vec = crate::bincode_compat::serialize(&self.header)?;
-        w.write_all(&u32::try_from(header_vec.len())?.to_be_bytes())
-            .await?;
-        w.write_all(&header_vec).await?;
+        w.write_all(&prefix).await?;
 
-        let mut signer = Signer::default().chain(&header_vec);
-        let header_sig = signer.clone().sign(&self.pub_sign_key.key.0, self.rng);
-        let header_sig_ext = SignatureExt {
-            sig: header_sig,
-            pol: self.pub_sign_key.policy.clone(),
-        };
-        let header_sig_bytes = crate::bincode_compat::serialize(&header_sig_ext)?;
-
-        w.write_all(&u32::try_from(header_sig_bytes.len())?.to_be_bytes())
-            .await?;
-        w.write_all(&header_sig_bytes).await?;
+        // The same associated data for every segment, the first included: empty in format 2, the
+        // whole prefix in format 3.
+        let aad = &prefix[..aad_len];
 
         let aead = Aes128Gcm::new_from_slice(&self.config.key)?;
         let mut enc = EncryptorBE32::from_aead(aead, &self.config.nonce.into());
@@ -146,6 +140,11 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
         // appended after `sig_0` would be read as message or signature bytes.
         // The message signature covers the message only — the region is excluded
         // from it here and stays excluded.
+        //
+        // That copy is for format 2. In format 3 the header signature block is
+        // every segment's associated data and is covered by the message
+        // signature, so the copy adds nothing there; it stays so that both
+        // formats share one plaintext layout.
 
         let mut counter: u32 = 0;
 
@@ -166,7 +165,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
                     .sign(&signing_key.key.0, self.rng);
                 crate::bincode_compat::serialize_into_vec(&mut buf, &sig)?;
 
-                enc.encrypt_next_in_place(b"", &mut buf)?;
+                enc.encrypt_next_in_place(aad, &mut buf)?;
 
                 w.write_all(&buf).await?;
 
@@ -185,7 +184,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, SealerStreamConfig> {
                     .sign(&signing_key.key.0, self.rng);
                 crate::bincode_compat::serialize_into_vec(&mut buf, &sig_final)?;
 
-                enc.encrypt_last_in_place(b"", &mut buf)?;
+                enc.encrypt_last_in_place(aad, &mut buf)?;
 
                 w.write_all(&buf).await?;
                 break;
@@ -205,20 +204,30 @@ where
 {
     /// Create a new [`Unsealer`] that starts reading from an [`AsyncRead`].
     ///
+    /// Opens format 2 and format 3, dispatching on the version in the preamble.
+    ///
     /// Errors if the bytestream is not a legitimate PostGuard bytestream.
     pub async fn new(mut r: R, pk: &VerifyingKey) -> Result<Self, Error> {
-        let mut preamble = [0u8; PREAMBLE_SIZE];
-        r.read_exact(&mut preamble)
+        // Everything before the payload, read one length-prefixed piece at a time.
+        let mut prefix = vec![0u8; PREAMBLE_SIZE];
+        r.read_exact(&mut prefix)
             .map_err(|_e| Error::NotPostGuard)
             .await?;
 
-        let (version, header_len) = preamble_checked(&preamble)?;
-        let mut header_raw = Vec::with_capacity(header_len);
+        // The format-2 preamble is the shorter one, and its version says how long this one is.
+        let preamble_len = framing::preamble_len(&prefix)?;
+        prefix.resize(preamble_len, 0);
+        r.read_exact(&mut prefix[PREAMBLE_SIZE..])
+            .map_err(|_e| Error::NotPostGuard)
+            .await?;
+
+        let header_len = framing::read_preamble(&prefix)?.header_len();
+        prefix.reserve(header_len);
 
         // Limit reader to not read past header
         let mut r = r.take(header_len as u64);
 
-        r.read_to_end(&mut header_raw)
+        r.read_to_end(&mut prefix)
             .map_err(|_e| Error::ConstraintViolation)
             .await?;
 
@@ -236,30 +245,25 @@ where
             return Err(Error::ConstraintViolation);
         }
 
-        let mut header_sig_raw = Vec::with_capacity(header_sig_len);
+        prefix.extend_from_slice(&header_sig_len_bytes);
+        prefix.reserve(header_sig_len);
         let mut r = r.take(header_sig_len as u64);
 
-        r.read_to_end(&mut header_sig_raw).await?;
+        r.read_to_end(&mut prefix).await?;
 
-        let h_sig_ext: SignatureExt = crate::bincode_compat::deserialize(&header_sig_raw)?;
-
-        let verifier = Verifier::default().chain(&header_raw);
-        let pub_id = h_sig_ext.pol.derive_ibs()?;
-
-        if !verifier.clone().verify(&pk.0, &h_sig_ext.sig, &pub_id) {
-            return Err(Error::IncorrectSignature);
-        }
-
-        let header: Header = crate::bincode_compat::deserialize(&header_raw)?;
-        let (segment_size, _) = stream_mode_checked(&header)?;
+        let opened = framing::open_prefix(&prefix, pk)?;
+        let (segment_size, _) = stream_mode_checked(&opened.header)?;
 
         Ok(Unsealer {
-            version,
-            header,
-            pub_id: h_sig_ext.pol,
-            config: UnsealerStreamConfig { segment_size },
+            version: opened.version,
+            header: opened.header,
+            pub_id: opened.pub_id,
+            config: UnsealerStreamConfig {
+                segment_size,
+                aad: opened.aad.to_vec(),
+            },
             r: r.into_inner(), // This (new) reader is locked to the payload.
-            verifier,
+            verifier: opened.verifier,
             vk: pk.clone(),
         })
     }
@@ -376,7 +380,7 @@ where
             buf_tail += read;
 
             if buf_tail == bufsize {
-                dec.decrypt_next_in_place(b"", &mut buf)?;
+                dec.decrypt_next_in_place(&self.config.aad, &mut buf)?;
 
                 if counter == 0 {
                     pol_id = extract_policy(&mut buf, &self.pub_id)?;
@@ -398,7 +402,7 @@ where
                 counter += 1;
             } else if read == 0 {
                 buf.truncate(buf_tail);
-                dec.decrypt_last_in_place(b"", &mut buf)?;
+                dec.decrypt_last_in_place(&self.config.aad, &mut buf)?;
 
                 if counter == 0 {
                     pol_id = extract_policy(&mut buf, &self.pub_id)?;
@@ -939,5 +943,465 @@ mod tests {
             matches!(res, Err(Error::ConstraintViolation)),
             "expected ConstraintViolation, got {res:?}"
         );
+    }
+
+    /// Container format 3 in streaming mode.
+    ///
+    /// As in memory mode (`client::rust::tests`), each mutation test changes one region of a
+    /// container the sealer wrote and requires the reader to refuse it. A round trip alone would
+    /// pass just as well if the binding covered nothing.
+    mod format_3 {
+        use super::*;
+
+        use crate::client::header::SignatureExt;
+        use crate::client::rust::tests::{assemble_3, split_3};
+        use crate::client::Algorithm;
+        use crate::consts::*;
+        use crate::identity::Policy;
+
+        use aead::{Aead, Payload};
+        use aes_gcm::Nonce;
+        use ibs::gg::{Signature, Verifier, SIG_BYTES};
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+
+        /// One encrypted segment as it sits on the wire: segment, signature, tag.
+        const SEGMENT: usize = SYMMETRIC_CRYPTO_DEFAULT_CHUNK as usize + SIG_BYTES + TAG_SIZE;
+
+        /// A payload of three segments: two full ones and a short last one.
+        fn three_segments() -> Vec<u8> {
+            rand_vec(2 * SYMMETRIC_CRYPTO_DEFAULT_CHUNK as usize + 1000)
+        }
+
+        /// Seals `plain` as format 3 for Bob and Charlie, with Alice's email as public and her
+        /// BSN as private signing key.
+        fn seal_3<Rng: rand::RngCore + rand::CryptoRng>(
+            setup: &TestSetup,
+            rng: &mut Rng,
+            plain: &[u8],
+            extensions: &[(u16, &[u8])],
+        ) -> Vec<u8> {
+            let mut sealer = Sealer::<_, SealerStreamConfig>::new(
+                &setup.ibe_pk,
+                &setup.policy,
+                &setup.signing_keys[0],
+                rng,
+            )
+            .unwrap()
+            .with_priv_signing_key(setup.signing_keys[1].clone())
+            .with_version(VERSION_3)
+            .unwrap();
+
+            for (id, data) in extensions {
+                sealer = sealer.with_extension(*id, data.to_vec());
+            }
+
+            let mut out = Vec::new();
+            block_on(sealer.seal(futures::io::Cursor::new(plain), &mut out)).unwrap();
+
+            out
+        }
+
+        /// Reads `ct` up to its payload.
+        fn parse<'a>(
+            setup: &TestSetup,
+            ct: &'a [u8],
+        ) -> Result<Unsealer<&'a [u8], UnsealerStreamConfig>, Error> {
+            block_on(Unsealer::<_, UnsealerStreamConfig>::new(ct, &setup.ibs_pk))
+        }
+
+        /// Opens `ct` as Bob, the whole way, and returns what the reader wrote before it stopped
+        /// next to how it stopped.
+        fn open_partial(
+            setup: &TestSetup,
+            ct: &[u8],
+        ) -> (Result<VerificationResult, Error>, Vec<u8>) {
+            let mut plain = Vec::new();
+            let res = block_on(async {
+                Unsealer::<_, UnsealerStreamConfig>::new(ct, &setup.ibs_pk)
+                    .await?
+                    .unseal("Bob", &setup.usks[2], &mut plain)
+                    .await
+            });
+
+            (res, plain)
+        }
+
+        #[test]
+        fn test_round_trip() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+
+            for len in LENGTHS {
+                let plain = rand_vec(*len as usize);
+                let sealed = seal_3(&setup, &mut rng, &plain, &[]);
+
+                assert_eq!(&sealed[..PRELUDE_SIZE], &PRELUDE);
+                assert_eq!(&sealed[4..6], &VERSION_3.to_be_bytes(), "version at 4..6");
+                assert_eq!(&sealed[6..8], &[0, 1], "suite 1 at 6..8");
+                assert_eq!(parse(&setup, &sealed).unwrap().version, VERSION_3);
+
+                let (plain2, verified) = try_unseal(&setup, &sealed).unwrap();
+                assert_eq!(plain2, plain, "{len} bytes");
+                assert_eq!(
+                    verified,
+                    VerificationResult {
+                        public: setup.policies[0].clone(),
+                        private: Some(setup.policies[1].clone()),
+                    }
+                );
+            }
+        }
+
+        /// Without the opt-in the streaming sealer still writes format 2, which every published
+        /// reader opens, and the reader authenticates no associated data for it.
+        #[test]
+        fn test_default_is_format_2() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let plain = three_segments();
+            let sealed = seal_helper(&setup, &plain);
+
+            assert_eq!(&sealed[4..6], &VERSION_2.to_be_bytes());
+
+            let unsealer = parse(&setup, &sealed).unwrap();
+            assert_eq!(unsealer.version, VERSION_2);
+            assert!(unsealer.config.aad.is_empty(), "format 2 has no AAD");
+
+            let (plain2, _) = try_unseal(&setup, &sealed).unwrap();
+            assert_eq!(plain2, plain);
+        }
+
+        /// Format 2 has no room for extensions, so the streaming sealer refuses to drop one, as
+        /// the memory sealer does.
+        #[test]
+        fn test_format_2_refuses_to_seal_extensions() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+
+            let sealer = Sealer::<_, SealerStreamConfig>::new(
+                &setup.ibe_pk,
+                &setup.policy,
+                &setup.signing_keys[0],
+                &mut rng,
+            )
+            .unwrap()
+            .with_extension(0x0001, b"ext".to_vec());
+
+            let res = block_on(sealer.seal(futures::io::Cursor::new(b"SECRET"), Vec::new()));
+            assert!(matches!(res, Err(Error::ConstraintViolation)), "{res:?}");
+        }
+
+        #[test]
+        fn test_rejects_flipped_version_byte() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
+
+            for at in PRELUDE_SIZE..PRELUDE_SIZE + VERSION_SIZE {
+                for mask in [0x01, 0x02, 0x03, 0x80, 0xff] {
+                    let mut flipped = sealed.clone();
+                    flipped[at] ^= mask;
+
+                    let res = try_unseal(&setup, &flipped);
+                    assert!(res.is_err(), "byte {at} ^ {mask:#04x} opened: {res:?}");
+                }
+            }
+
+            // 3 -> 2: read as format 2, the suite and the top of the header length become a
+            // header length that runs past the end of this short container.
+            let mut as_2 = sealed.clone();
+            as_2[5] = 2;
+            assert!(matches!(
+                try_unseal(&setup, &as_2),
+                Err(Error::FormatViolation(_))
+            ));
+
+            // 2 -> 3: a format-2 container relabelled as format 3 reads the top of its header
+            // length as suite 0.
+            let mut as_3 = seal_helper(&setup, b"SECRET DATA");
+            as_3[5] = 3;
+            assert!(matches!(
+                try_unseal(&setup, &as_3),
+                Err(Error::SuiteNotSupported(0))
+            ));
+        }
+
+        #[test]
+        fn test_rejects_flipped_suite_byte() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
+
+            for at in PRELUDE_SIZE + VERSION_SIZE..PRELUDE_SIZE + VERSION_SIZE + SUITE_SIZE {
+                for mask in [0x01, 0x02, 0x80, 0xff] {
+                    let mut flipped = sealed.clone();
+                    flipped[at] ^= mask;
+
+                    match try_unseal(&setup, &flipped) {
+                        Err(Error::SuiteNotSupported(_)) => {}
+                        other => panic!(
+                            "byte {at} ^ {mask:#04x}: expected SuiteNotSupported, got {other:?}"
+                        ),
+                    }
+                }
+            }
+
+            // `0` is reserved, so a zero-filled suite field fails loudly instead of naming one.
+            let mut zero = sealed;
+            zero[6..8].copy_from_slice(&[0, 0]);
+            match parse(&setup, &zero) {
+                Err(Error::SuiteNotSupported(0)) => {}
+                other => panic!("expected SuiteNotSupported(0), got {:?}", other.err()),
+            }
+        }
+
+        /// The swap #338 measured, on a streaming container. The block is the associated data of
+        /// every segment, so the first segment's tag check refuses it before the AEAD-side policy
+        /// copy from #347 is consulted, and nothing is written.
+        #[test]
+        fn test_rejects_swapped_header_signature() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let sealed = seal_3(&setup, &mut rng, &three_segments(), &[]);
+            let (preamble, header, _, payload) = split_3(&sealed);
+
+            let swapped = assemble_3(preamble, header, &setup.signing_keys[4], &mut rng, payload);
+
+            let unsealer = parse(&setup, &swapped)
+                .expect("the swapped header signature still verifies — that is the attack");
+            assert_eq!(unsealer.pub_id, setup.policies[4]);
+
+            match open_partial(&setup, &swapped) {
+                (Err(Error::Symmetric), written) => assert!(written.is_empty()),
+                (other, _) => panic!("expected the AEAD to refuse, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn test_rejects_modified_header() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let sealed = seal_3(&setup, &mut rng, b"SECRET DATA", &[]);
+            let (preamble, header, _, payload) = split_3(&sealed);
+
+            // A byte flipped anywhere in the header breaks the header signature.
+            for at in [0, header.len() / 2, header.len() - 1] {
+                let mut modified = sealed.clone();
+                modified[PREAMBLE_SIZE_3 + at] ^= 0x01;
+
+                assert!(
+                    parse(&setup, &modified).is_err(),
+                    "header byte {at} flipped and the container still parsed"
+                );
+            }
+
+            // Changed without touching key or nonce, then re-signed by another key, the header
+            // passes its signature; its place in the associated data is what refuses it.
+            let mut changed = parse(&setup, &sealed).unwrap().header;
+            changed.extensions.insert(0x0001, b"added".to_vec());
+            let (_, changed) = changed.to_bytes_3().unwrap();
+            let re_signed = assemble_3(
+                preamble,
+                &changed,
+                &setup.signing_keys[4],
+                &mut rng,
+                payload,
+            );
+
+            assert_eq!(
+                parse(&setup, &re_signed)
+                    .expect("the re-signed header verifies")
+                    .header
+                    .extensions
+                    .len(),
+                1
+            );
+            assert!(matches!(
+                try_unseal(&setup, &re_signed),
+                Err(Error::Symmetric)
+            ));
+        }
+
+        /// The rule is uniform: every segment's associated data is the whole prefix, not only the
+        /// first segment's.
+        ///
+        /// Two containers sealed from the same seed share their KEM encapsulation, so their key
+        /// and nonce, and differ in their prefix by one non-critical extension. Segment 2 of one,
+        /// moved into the other, lands under the right key, nonce and counter. If only the first
+        /// segment carried the prefix, it would decrypt and only its message signature would
+        /// fail. It has to fail the tag check instead.
+        #[test]
+        fn test_binds_every_segment_to_the_prefix() {
+            let setup = TestSetup::new(&mut thread_rng());
+            let plain = three_segments();
+
+            let a = seal_3(&setup, &mut StdRng::seed_from_u64(524), &plain, &[]);
+            let b = seal_3(
+                &setup,
+                &mut StdRng::seed_from_u64(524),
+                &plain,
+                &[(0x0001, b"another prefix")],
+            );
+
+            let (read_a, read_b) = (parse(&setup, &a).unwrap(), parse(&setup, &b).unwrap());
+            assert_eq!(read_a.header.algo, read_b.header.algo, "same nonce");
+            assert_eq!(
+                crate::bincode_compat::serialize(&read_a.header.recipients).unwrap(),
+                crate::bincode_compat::serialize(&read_b.header.recipients).unwrap(),
+                "same encapsulation, so the same key"
+            );
+            assert_ne!(read_a.config.aad, read_b.config.aad, "different prefixes");
+
+            let (.., payload_a) = split_3(&a);
+            let (.., payload_b) = split_3(&b);
+            assert_eq!(payload_a.len(), payload_b.len());
+            assert_eq!(payload_b.len().div_ceil(SEGMENT), 3);
+            try_unseal(&setup, &b).expect("b opens as sealed");
+
+            let at = b.len() - payload_b.len() + SEGMENT;
+            let mut moved = b.clone();
+            moved[at..at + SEGMENT].copy_from_slice(&payload_a[SEGMENT..2 * SEGMENT]);
+
+            match open_partial(&setup, &moved) {
+                (Err(Error::Symmetric), written) => {
+                    // Segment 1 is b's own and opened; segment 2 is where it stopped.
+                    assert!(!written.is_empty() && plain.starts_with(&written));
+                }
+                (other, _) => panic!("expected segment 2's tag check to refuse, got {other:?}"),
+            }
+        }
+
+        /// Pins each element's coverage to the binding rule, byte range for byte range, segment
+        /// by segment, with the STREAM nonce built by hand: the first [`STREAM_NONCE_SIZE`] bytes
+        /// of the header's nonce, the big-endian segment counter, the last-segment flag.
+        ///
+        /// The mutation tests reject what a mismatch between sealer and reader would let
+        /// through. This one rejects a binding that sealer and reader narrow together.
+        #[test]
+        fn test_binding_covers_what_precedes_each_element() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let sealed = seal_3(&setup, &mut rng, &three_segments(), &[]);
+            let (preamble, header, block, payload) = split_3(&sealed);
+            let preamble_header = &sealed[..preamble.len() + header.len()];
+            let prefix = &sealed[..sealed.len() - payload.len()];
+
+            let verifies = |verifier: Verifier, sig: &Signature, pol: &Policy| {
+                verifier.verify(&setup.ibs_pk.0, sig, &pol.derive_ibs().unwrap())
+            };
+
+            // Header signature: preamble ‖ header, and not the header alone.
+            let h_sig_ext: SignatureExt =
+                crate::bincode_compat::deserialize(&block[SIG_SIZE_SIZE..]).unwrap();
+            let header_signed_over =
+                |b: &[u8]| verifies(Verifier::default().chain(b), &h_sig_ext.sig, &h_sig_ext.pol);
+            assert!(header_signed_over(preamble_header));
+            assert!(!header_signed_over(header));
+
+            // Associated data: the whole prefix, for every segment, and nothing shorter.
+            let unsealer = parse(&setup, &sealed).unwrap();
+            assert_eq!(unsealer.config.aad, prefix);
+            let ss = unsealer.header.recipients["Bob"]
+                .decaps(&setup.usks[2])
+                .unwrap();
+            let Algorithm::Aes128Gcm(iv) = unsealer.header.algo;
+            let aead = Aes128Gcm::new_from_slice(&ss.0[..KEY_SIZE]).unwrap();
+
+            let segments: Vec<&[u8]> = payload.chunks(SEGMENT).collect();
+            let last = segments.len() - 1;
+            assert_eq!(segments.len(), 3);
+
+            let mut plains: Vec<Vec<u8>> = Vec::new();
+            for (i, ct) in segments.iter().enumerate() {
+                let mut nonce = [0u8; IV_SIZE];
+                nonce[..STREAM_NONCE_SIZE].copy_from_slice(&iv.0[..STREAM_NONCE_SIZE]);
+                nonce[STREAM_NONCE_SIZE..IV_SIZE - 1].copy_from_slice(&(i as u32).to_be_bytes());
+                nonce[IV_SIZE - 1] = (i == last) as u8;
+
+                let decrypt = |aad: &[u8]| {
+                    aead.decrypt(&Nonce::from(nonce), Payload { msg: ct, aad })
+                        .ok()
+                };
+                assert!(
+                    decrypt(b"").is_none(),
+                    "segment {i} opened without associated data"
+                );
+                assert!(
+                    decrypt(preamble_header).is_none(),
+                    "segment {i} opened under a shorter prefix"
+                );
+                plains.push(decrypt(prefix).unwrap_or_else(|| {
+                    panic!("segment {i}: the whole prefix is its associated data")
+                }));
+            }
+
+            // Message signature: the whole prefix, then each segment's message, counter and flag.
+            // The first segment opens with the policy region, which the signature leaves out.
+            let pol_len =
+                u32::from_be_bytes(plains[0][..POL_SIZE_SIZE].try_into().unwrap()) as usize;
+            let (signer, _): (Policy, usize) = crate::bincode_compat::deserialize_with_len(
+                &plains[0][POL_SIZE_SIZE..POL_SIZE_SIZE + pol_len],
+            )
+            .unwrap();
+            assert_eq!(signer, setup.policies[1]);
+            plains[0].drain(..POL_SIZE_SIZE + pol_len);
+
+            let message_signed_over = |start: &[u8]| {
+                let mut verifier = Verifier::default().chain(start);
+                plains.iter().enumerate().all(|(i, seg)| {
+                    let (m, sig) = seg.split_at(seg.len() - SIG_BYTES);
+                    let sig: Signature = crate::bincode_compat::deserialize(sig).unwrap();
+                    verifier.update(m);
+
+                    let tail = verifier
+                        .clone()
+                        .chain((i as u32).to_be_bytes())
+                        .chain([(i == last) as u8]);
+                    verifies(tail, &sig, &signer)
+                })
+            };
+            assert!(message_signed_over(prefix));
+            assert!(!message_signed_over(preamble_header));
+            assert!(!message_signed_over(header));
+        }
+
+        #[test]
+        fn test_rejects_unknown_critical_extension() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+
+            for id in [EXTENSION_CRITICAL, 0x8001, 0xffff] {
+                let sealed = seal_3(
+                    &setup,
+                    &mut rng,
+                    b"SECRET DATA",
+                    &[(0x0001, b"fine"), (id, b"must know")],
+                );
+
+                match parse(&setup, &sealed) {
+                    Err(Error::UnknownCriticalExtension(found)) => assert_eq!(found, id),
+                    other => panic!(
+                        "{id:#06x}: expected UnknownCriticalExtension, got {:?}",
+                        other.err()
+                    ),
+                }
+            }
+        }
+
+        #[test]
+        fn test_ignores_unknown_non_critical_extension() {
+            let mut rng = thread_rng();
+            let setup = TestSetup::new(&mut rng);
+            let plain = three_segments();
+            let sealed = seal_3(&setup, &mut rng, &plain, &[(0x0001, b"one"), (0x7fff, b"")]);
+
+            let unsealer = parse(&setup, &sealed).unwrap();
+            assert_eq!(unsealer.header.extensions[&0x0001], b"one");
+            assert_eq!(unsealer.header.extensions[&0x7fff], b"");
+
+            let (plain2, _) = try_unseal(&setup, &sealed).unwrap();
+            assert_eq!(plain2, plain);
+        }
     }
 }

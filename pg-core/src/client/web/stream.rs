@@ -6,8 +6,7 @@ use crate::artifacts::{PublicKey, SigningKeyExt, UserSecretKey, VerifyingKey};
 use crate::client::*;
 use crate::error::Error;
 use crate::identity::{EncryptionPolicy, Policy};
-use crate::util::preamble_checked;
-use ibs::gg::{Identity, Signature, Signer, Verifier, SIG_BYTES};
+use ibs::gg::{Identity, Signature, SIG_BYTES};
 
 use futures::{Sink, SinkExt, Stream, StreamExt};
 use ibe::kem::cgw_kv::CGWKV;
@@ -31,6 +30,8 @@ pub struct StreamSealerConfig {
 pub struct StreamUnsealerConfig {
     segment_size: u32,
     spill: Vec<u8>,
+    /// The associated data of every segment: empty in format 2, the whole prefix in format 3.
+    aad: Vec<u8>,
 }
 
 impl SealerConfig for StreamSealerConfig {}
@@ -62,6 +63,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
             header,
             pub_sign_key: crate::client::canonical_signing_key(pub_sign_key),
             priv_sign_key: None,
+            version: VERSION_2,
             config: StreamSealerConfig {
                 segment_size,
                 key,
@@ -89,29 +91,17 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
             size_hint: new_hint,
         });
 
-        w.feed(Uint8Array::from(&PRELUDE[..]).into()).await?;
-        w.feed(Uint8Array::from(&VERSION_2.to_be_bytes()[..]).into())
-            .await?;
+        let framing::SealPrefix {
+            out: prefix,
+            aad_len,
+            mut signer,
+        } = framing::seal_prefix(self.version, &self.header, &self.pub_sign_key, self.rng, 0)?;
 
-        let header_vec = crate::bincode_compat::serialize(&self.header)?;
+        w.feed(Uint8Array::from(&prefix[..]).into()).await?;
 
-        w.feed(Uint8Array::from(&(header_vec.len() as u32).to_be_bytes()[..]).into())
-            .await?;
-
-        w.feed(Uint8Array::from(&header_vec[..]).into()).await?;
-
-        let mut signer = Signer::default().chain(&header_vec);
-        let header_sig = signer.clone().sign(&self.pub_sign_key.key.0, self.rng);
-        let header_sig_ext = SignatureExt {
-            sig: header_sig,
-            pol: self.pub_sign_key.policy.clone(),
-        };
-        let header_sig_bytes = crate::bincode_compat::serialize(&header_sig_ext)?;
-
-        w.feed(Uint8Array::from(&(header_sig_bytes.len() as u32).to_be_bytes()[..]).into())
-            .await?;
-        w.feed(Uint8Array::from(&header_sig_bytes[..]).into())
-            .await?;
+        // The same associated data for every segment, the first included: empty in format 2, the
+        // whole prefix in format 3.
+        let aad = Uint8Array::from(&prefix[..aad_len]);
 
         let key = get_key(&self.config.key).await?;
 
@@ -139,6 +129,11 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
         // appended after `sig_0` would be read as message or signature bytes.
         // The message signature covers the message only — the region is excluded
         // from it here and stays excluded.
+        //
+        // That copy is for format 2. In format 3 the header signature block is
+        // every segment's associated data and is covered by the message
+        // signature, so the copy adds nothing there; it stays so that both
+        // formats share one plaintext layout.
         buf.set(
             &Uint8Array::from(&(pol_len as u32).to_be_bytes()[..]).into(),
             0,
@@ -185,7 +180,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
                     let ct = encrypt(
                         &key,
                         &aead_nonce(&self.config.nonce, counter, false),
-                        &Uint8Array::new_with_length(0),
+                        &aad,
                         &buf,
                     )
                     .await?;
@@ -212,7 +207,7 @@ impl<'r, Rng: RngCore + CryptoRng> Sealer<'r, Rng, StreamSealerConfig> {
         let final_ct = encrypt(
             &key,
             &aead_nonce(&self.config.nonce, counter, true),
-            &Uint8Array::new_with_length(0),
+            &aad,
             &buf.slice(0, buf_tail),
         )
         .await?;
@@ -285,6 +280,8 @@ where
 {
     /// Create a new [`Unsealer`] that starts reading from a [`Stream<Item = Result<Uint8Array, JsValue>>`][Stream].
     ///
+    /// Opens format 2 and format 3, dispatching on the version in the preamble.
+    ///
     /// # Errors
     ///
     /// Errors if the bytestream is not a legitimate PostGuard bytestream.
@@ -292,12 +289,18 @@ where
     pub async fn new(mut r: R, vk: &VerifyingKey) -> Result<Self, Error> {
         let mut spill = Vec::new();
 
-        let mut preamble = [0u8; PREAMBLE_SIZE];
-        read_atleast(&mut r, &mut preamble, &mut spill).await?;
-        let (version, header_len) = preamble_checked(&preamble)?;
+        // Everything before the payload, read one length-prefixed piece at a time.
+        let mut prefix = vec![0u8; PREAMBLE_SIZE];
+        read_atleast(&mut r, &mut prefix, &mut spill).await?;
 
-        let mut header_raw = vec![0u8; header_len];
-        read_atleast(&mut r, &mut header_raw, &mut spill).await?;
+        // The format-2 preamble is the shorter one, and its version says how long this one is.
+        let preamble_len = framing::preamble_len(&prefix)?;
+        prefix.resize(preamble_len, 0);
+        read_atleast(&mut r, &mut prefix[PREAMBLE_SIZE..], &mut spill).await?;
+
+        let header_len = framing::read_preamble(&prefix)?.header_len();
+        prefix.resize(preamble_len + header_len, 0);
+        read_atleast(&mut r, &mut prefix[preamble_len..], &mut spill).await?;
 
         let mut h_sig_len_bytes = [0u8; SIG_SIZE_SIZE];
         read_atleast(&mut r, &mut h_sig_len_bytes, &mut spill).await?;
@@ -309,30 +312,25 @@ where
             return Err(Error::ConstraintViolation);
         }
 
-        let mut header_sig_raw = vec![0u8; header_sig_len];
-        read_atleast(&mut r, &mut header_sig_raw, &mut spill).await?;
-        let h_sig_ext: SignatureExt = crate::bincode_compat::deserialize(&header_sig_raw)?;
+        let sig_at = prefix.len() + SIG_SIZE_SIZE;
+        prefix.extend_from_slice(&h_sig_len_bytes);
+        prefix.resize(sig_at + header_sig_len, 0);
+        read_atleast(&mut r, &mut prefix[sig_at..], &mut spill).await?;
 
-        let verifier = Verifier::default().chain(&header_raw);
-        let pub_id = h_sig_ext.pol.derive_ibs()?;
-
-        if !verifier.clone().verify(&vk.0, &h_sig_ext.sig, &pub_id) {
-            return Err(Error::IncorrectSignature.into());
-        }
-
-        let header: Header = crate::bincode_compat::deserialize(&header_raw)?;
-        let (segment_size, _) = stream_mode_checked(&header)?;
+        let opened = framing::open_prefix(&prefix, vk)?;
+        let (segment_size, _) = stream_mode_checked(&opened.header)?;
 
         Ok(Unsealer {
-            version,
-            header,
-            pub_id: h_sig_ext.pol,
-            verifier,
+            version: opened.version,
+            header: opened.header,
+            pub_id: opened.pub_id,
+            verifier: opened.verifier,
             vk: vk.clone(),
             r,
             config: StreamUnsealerConfig {
                 spill,
                 segment_size,
+                aad: opened.aad.to_vec(),
             },
         })
     }
@@ -358,6 +356,9 @@ where
 
         let Algorithm::Aes128Gcm(iv) = self.header.algo;
         let nonce = &iv.0[..STREAM_NONCE_SIZE];
+
+        // The same associated data for every segment, the first included.
+        let aad = Uint8Array::from(&self.config.aad[..]);
 
         let segment_size: u32 = self.config.segment_size + (SIG_BYTES + TAG_SIZE) as u32;
 
@@ -435,13 +436,8 @@ where
                     buf.set(&array.slice(0, rem), buf_tail);
                     array = array.slice(rem, len);
 
-                    let mut plain = decrypt(
-                        &key,
-                        &aead_nonce(nonce, counter, false),
-                        &Uint8Array::new_with_length(0),
-                        &buf,
-                    )
-                    .await?;
+                    let mut plain =
+                        decrypt(&key, &aead_nonce(nonce, counter, false), &aad, &buf).await?;
 
                     if counter == 0 {
                         (pol_id, plain) = extract_policy(plain, &self.pub_id)?;
@@ -482,7 +478,7 @@ where
         let mut final_plain = decrypt(
             &key,
             &aead_nonce(nonce, counter, true),
-            &Uint8Array::new_with_length(0),
+            &aad,
             &buf.slice(0, buf_tail),
         )
         .await?;

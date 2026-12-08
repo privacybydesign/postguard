@@ -39,8 +39,12 @@ pub const VERSION_2: u16 = 2;
 /// | AEAD associated data | preamble ‖ header ‖ header-signature block              |
 /// | message signature    | preamble ‖ header ‖ header-signature block ‖ message    |
 ///
-/// Implemented for in-memory containers; streaming containers are still format 2. A sealer writes
-/// it only when asked to, and the default is still [`VERSION_2`].
+/// In streaming mode every segment's associated data is that same preamble ‖ header ‖
+/// header-signature block, the first segment's and every later one's alike. The STREAM nonce is
+/// the first [`STREAM_NONCE_SIZE`] bytes of the header's nonce, as in format 2.
+///
+/// Readers open it in memory and in streaming mode. A sealer writes it only when asked to, and
+/// the default is still [`VERSION_2`].
 pub const VERSION_3: u16 = 3;
 
 /// Deprecated alias for [`VERSION_0`].

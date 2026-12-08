@@ -824,25 +824,30 @@ mod challenge {
     }
 }
 
-/// Container format 3 in memory mode, through the web backend.
+/// Container format 3, in memory and in streaming mode, through the web backend.
 ///
 /// pg-wasm does not expose the format-3 writer, which belongs to the rollout, so the containers
 /// here are sealed with pg-core's web backend directly. They are opened through the exported
-/// `Unsealer`, the reader JS callers get, or through pg-core's web reader where a test has to
-/// tell which check refused. Each mutation test changes one region of a sealed container and
-/// requires the reader to refuse it; a round trip alone would pass just as well if the binding
-/// covered nothing.
+/// `Unsealer` and `StreamUnsealer`, the readers JS callers get, or through pg-core's web readers
+/// where a test has to tell which check refused. Each mutation test changes one region of a
+/// sealed container and requires the reader to refuse it; a round trip alone would pass just as
+/// well if the binding covered nothing.
 mod format_3 {
     use super::*;
 
     use pg_core::artifacts::SigningKeyExt;
+    use pg_core::client::web::stream::{
+        StreamSealerConfig as WebStreamSC, StreamUnsealerConfig as WebStreamUC,
+    };
     use pg_core::client::web::{SealerMemoryConfig as WebSC, UnsealerMemoryConfig as WebUC};
     use pg_core::consts::{
         EXTENSION_CRITICAL, HEADER_SIZE_SIZE, PREAMBLE_SIZE_3, PRELUDE_SIZE, SIG_SIZE_SIZE,
-        SUITE_SIZE, VERSION_2, VERSION_3, VERSION_SIZE,
+        SUITE_SIZE, TAG_SIZE, VERSION_2, VERSION_3, VERSION_SIZE,
     };
     use pg_core::error::Error;
-    use pg_core::ibs::gg::Signer;
+    use pg_core::ibs::gg::{Signer, SIG_BYTES};
+    use wasm_streams::readable::IntoStream;
+    use wasm_streams::{ReadableStream, WritableStream};
 
     const MESSAGE: &[u8] = b"format 3 in memory mode";
 
@@ -1094,5 +1099,333 @@ mod format_3 {
             .await
             .expect("unknown non-critical extensions are ignored");
         assert_eq!(plain, MESSAGE);
+    }
+
+    // Streaming mode. The prefix is laid out as in memory mode, so `split_3` and
+    // `swap_header_signature` above apply unchanged.
+
+    /// One encrypted segment as it sits on the wire: segment, signature, tag.
+    const SEGMENT: usize = SYMMETRIC_CRYPTO_DEFAULT_CHUNK as usize + SIG_BYTES + TAG_SIZE;
+
+    /// A streaming payload of three segments: two full ones and a short last one.
+    fn three_segments() -> Vec<u8> {
+        rand_vec(2 * SYMMETRIC_CRYPTO_DEFAULT_CHUNK as usize + 1000)
+    }
+
+    /// `bytes` as `ReadableStream` chunks of at most `len` bytes, which need not line up with
+    /// segments.
+    fn chunks(bytes: &[u8], len: usize) -> Box<[JsValue]> {
+        bytes
+            .chunks(len)
+            .map(|chunk| Uint8Array::from(chunk).into())
+            .collect()
+    }
+
+    /// Everything a recording `WritableStream` was handed, joined.
+    fn joined(output: &WritableStreamAndEvents) -> Vec<u8> {
+        output
+            .written()
+            .iter()
+            .flat_map(|chunk| chunk.dyn_ref::<Uint8Array>().unwrap().to_vec())
+            .collect()
+    }
+
+    /// Seals `plain` for Bob and Charlie as a format-3 stream with pg-core's web backend.
+    async fn seal_stream_3<R: rand::RngCore + rand::CryptoRng>(
+        setup: &TestSetup,
+        rng: &mut R,
+        plain: &[u8],
+        extensions: &[(u16, &[u8])],
+    ) -> Vec<u8> {
+        let mut sealer = Sealer::<_, WebStreamSC>::new(
+            &setup.ibe_pk,
+            &setup.policy,
+            &setup.signing_keys[0],
+            rng,
+        )
+        .unwrap()
+        .with_priv_signing_key(setup.signing_keys[1].clone())
+        .with_version(VERSION_3)
+        .unwrap();
+
+        for (id, data) in extensions {
+            sealer = sealer.with_extension(*id, data.to_vec());
+        }
+
+        let mut input =
+            ReadableStream::from_raw(new_readable_stream_from_array(chunks(plain, 100_000)))
+                .into_stream();
+        let output = new_recording_writable_stream();
+        let mut sink = WritableStream::from_raw(output.stream()).into_sink();
+
+        sealer.seal(&mut input, &mut sink).await.unwrap();
+
+        joined(&output)
+    }
+
+    /// Opens a streamed `ct` as Bob through the exported `StreamUnsealer`.
+    async fn open_stream_js(
+        setup: &TestSetup,
+        ct: &[u8],
+    ) -> Result<(Vec<u8>, VerificationResult), JsValue> {
+        let vk = serde_wasm_bindgen::to_value(&setup.ibs_pk).unwrap();
+        let usk = serde_wasm_bindgen::to_value(&setup.usks[2]).unwrap();
+        let output = new_recording_writable_stream();
+
+        let res = StreamUnsealer::new(new_readable_stream_from_array(chunks(ct, 64 * 1024)), vk)
+            .await?
+            .unseal("Bob".to_string(), usk, output.stream())
+            .await?;
+
+        Ok((
+            joined(&output),
+            serde_wasm_bindgen::from_value(res).unwrap(),
+        ))
+    }
+
+    /// Reads a streamed `ct` up to its payload through pg-core's web reader.
+    async fn parse_stream_web(
+        setup: &TestSetup,
+        ct: &[u8],
+    ) -> Result<Unsealer<IntoStream<'static>, WebStreamUC>, Error> {
+        let input = ReadableStream::from_raw(new_readable_stream_from_array(chunks(ct, 64 * 1024)))
+            .into_stream();
+
+        Unsealer::<_, WebStreamUC>::new(input, &setup.ibs_pk).await
+    }
+
+    /// Opens a streamed `ct` as Bob through pg-core's web reader, which reports a typed error.
+    async fn open_stream_web(setup: &TestSetup, ct: &[u8]) -> Result<VerificationResult, Error> {
+        let output = new_recording_writable_stream();
+        let sink = WritableStream::from_raw(output.stream()).into_sink();
+
+        parse_stream_web(setup, ct)
+            .await?
+            .unseal("Bob", &setup.usks[2], sink)
+            .await
+    }
+
+    /// Format 3 round-trips between the backends in streaming mode, over several segments, and
+    /// the exported streaming sealer still writes format 2.
+    #[wasm_bindgen_test]
+    async fn test_stream_round_trips() {
+        use pg_core::client::rust::stream::{
+            SealerStreamConfig as RustSC, UnsealerStreamConfig as RustUC,
+        };
+
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let plain = three_segments();
+        let expected = VerificationResult {
+            public: setup.signing_keys[0].policy.clone(),
+            private: Some(setup.signing_keys[1].policy.clone()),
+        };
+        let version = PRELUDE_SIZE..PRELUDE_SIZE + VERSION_SIZE;
+        let suite = version.end..version.end + SUITE_SIZE;
+
+        // Web sealer, exported reader.
+        let web = seal_stream_3(&setup, &mut rng, &plain, &[]).await;
+        assert_eq!(&web[version.clone()], &VERSION_3.to_be_bytes());
+        assert_eq!(&web[suite], &[0, 1]);
+        let (plain2, verified) = open_stream_js(&setup, &web).await.unwrap();
+        assert_eq!(plain2, plain);
+        assert_eq!(verified, expected);
+
+        // Web sealer, Rust reader.
+        let mut plain2 = Vec::new();
+        let verified = Unsealer::<_, RustUC>::new(&mut Cursor::new(&web), &setup.ibs_pk)
+            .await
+            .unwrap()
+            .unseal("Bob", &setup.usks[2], &mut plain2)
+            .await
+            .unwrap();
+        assert_eq!(plain2, plain);
+        assert_eq!(verified, expected);
+
+        // Rust sealer, exported reader.
+        let mut rust = Vec::new();
+        Sealer::<_, RustSC>::new(
+            &setup.ibe_pk,
+            &setup.policy,
+            &setup.signing_keys[0],
+            &mut rng,
+        )
+        .unwrap()
+        .with_priv_signing_key(setup.signing_keys[1].clone())
+        .with_version(VERSION_3)
+        .unwrap()
+        .seal(&mut Cursor::new(&plain), &mut rust)
+        .await
+        .unwrap();
+        assert_eq!(&rust[version.clone()], &VERSION_3.to_be_bytes());
+        let (plain2, verified) = open_stream_js(&setup, &rust).await.unwrap();
+        assert_eq!(plain2, plain);
+        assert_eq!(verified, expected);
+
+        // The exported streaming sealer has no opt-in and still writes format 2.
+        let js_options = serde_wasm_bindgen::to_value(&SealOptions {
+            skip_encryption: None,
+            policy: Some(setup.policy.clone()),
+            pub_sign_key: setup.signing_keys[0].clone(),
+            priv_sign_key: Some(setup.signing_keys[1].clone()),
+        })
+        .unwrap();
+        let mpk = serde_wasm_bindgen::to_value(&setup.ibe_pk).unwrap();
+        let output = new_recording_writable_stream();
+        js_stream_seal(
+            mpk,
+            js_options.into(),
+            new_readable_stream_from_array(chunks(&plain, 100_000)),
+            output.stream(),
+        )
+        .await
+        .unwrap();
+        let default = joined(&output);
+        assert_eq!(&default[version], &VERSION_2.to_be_bytes());
+        let (plain2, verified) = open_stream_js(&setup, &default).await.unwrap();
+        assert_eq!(plain2, plain);
+        assert_eq!(verified, expected);
+    }
+
+    /// A flipped version byte, a flipped suite byte, a swapped header-signature block and a
+    /// modified header each make opening a stream fail.
+    #[wasm_bindgen_test]
+    async fn test_stream_mutations_fail() {
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let sealed = seal_stream_3(&setup, &mut rng, &rand_vec(512), &[]).await;
+
+        let version = PRELUDE_SIZE..PRELUDE_SIZE + VERSION_SIZE;
+        let suite = version.end..version.end + SUITE_SIZE;
+
+        for at in version.chain(suite.clone()) {
+            for mask in [0x01, 0x80, 0xff] {
+                let mut flipped = sealed.clone();
+                flipped[at] ^= mask;
+
+                assert!(
+                    open_stream_js(&setup, &flipped).await.is_err(),
+                    "byte {at} ^ {mask:#04x} opened"
+                );
+            }
+        }
+
+        let mut zero = sealed.clone();
+        zero[suite].copy_from_slice(&[0, 0]);
+        match open_stream_web(&setup, &zero).await {
+            Err(Error::SuiteNotSupported(0)) => {}
+            other => panic!("expected SuiteNotSupported(0), got {other:?}"),
+        }
+
+        // The swapped block verifies as a header signature, which is the attack. It is the
+        // associated data of every segment, so WebCrypto refuses the first segment's tag.
+        let swapped = swap_header_signature(&sealed, &setup.signing_keys[4]);
+        parse_stream_web(&setup, &swapped)
+            .await
+            .expect("the swapped header signature still verifies — that is the attack");
+        assert!(open_stream_js(&setup, &swapped).await.is_err());
+        match open_stream_web(&setup, &swapped).await {
+            Err(Error::JavaScript(_)) => {}
+            other => panic!("expected WebCrypto to refuse the tag, got {other:?}"),
+        }
+
+        let (header_end, _) = split_3(&sealed);
+        for at in [
+            PREAMBLE_SIZE_3,
+            (PREAMBLE_SIZE_3 + header_end) / 2,
+            header_end - 1,
+        ] {
+            let mut modified = sealed.clone();
+            modified[at] ^= 0x01;
+
+            assert!(
+                open_stream_js(&setup, &modified).await.is_err(),
+                "header byte {at} flipped and the stream opened"
+            );
+        }
+    }
+
+    /// Every segment's associated data is the whole prefix, not only the first segment's.
+    ///
+    /// Two streams sealed from the same seed share their KEM encapsulation, so their key and
+    /// nonce, and their prefixes differ by one non-critical extension. Segment 2 of one, moved
+    /// into the other, lands under the right key, nonce and counter. Had only the first segment
+    /// carried the prefix, it would decrypt and the message signature would refuse it as
+    /// `IncorrectSignature`. WebCrypto's tag check has to refuse it instead.
+    #[wasm_bindgen_test]
+    async fn test_stream_binds_every_segment_to_the_prefix() {
+        use rand::{rngs::StdRng, SeedableRng};
+
+        let setup = TestSetup::new(&mut rand::thread_rng());
+        let plain = three_segments();
+
+        let a = seal_stream_3(&setup, &mut StdRng::seed_from_u64(524), &plain, &[]).await;
+        let b = seal_stream_3(
+            &setup,
+            &mut StdRng::seed_from_u64(524),
+            &plain,
+            &[(0x0001, b"another prefix")],
+        )
+        .await;
+
+        let header_a = parse_stream_web(&setup, &a).await.unwrap().header;
+        let header_b = parse_stream_web(&setup, &b).await.unwrap().header;
+        assert_eq!(header_a.algo, header_b.algo, "same nonce");
+        assert_eq!(
+            pg_core::bincode_compat::serialize(&header_a.recipients).unwrap(),
+            pg_core::bincode_compat::serialize(&header_b.recipients).unwrap(),
+            "same encapsulation, so the same key"
+        );
+        assert_ne!(
+            header_a.extensions, header_b.extensions,
+            "different prefixes"
+        );
+
+        // Where each payload starts.
+        let (_, at_a) = split_3(&a);
+        let (_, at_b) = split_3(&b);
+        assert_eq!(a.len() - at_a, b.len() - at_b);
+        assert_eq!((b.len() - at_b).div_ceil(SEGMENT), 3);
+        open_stream_web(&setup, &b)
+            .await
+            .expect("b opens as sealed");
+
+        let mut moved = b.clone();
+        moved[at_b + SEGMENT..at_b + 2 * SEGMENT]
+            .copy_from_slice(&a[at_a + SEGMENT..at_a + 2 * SEGMENT]);
+
+        assert!(open_stream_js(&setup, &moved).await.is_err());
+        match open_stream_web(&setup, &moved).await {
+            Err(Error::JavaScript(_)) => {}
+            other => panic!("expected WebCrypto to refuse segment 2's tag, got {other:?}"),
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn test_stream_unknown_extensions() {
+        let mut rng = rand::thread_rng();
+        let setup = TestSetup::new(&mut rng);
+        let plain = rand_vec(512);
+
+        let critical = EXTENSION_CRITICAL | 0x0001;
+        let refused = seal_stream_3(
+            &setup,
+            &mut rng,
+            &plain,
+            &[(0x0001, b"fine"), (critical, b"must know")],
+        )
+        .await;
+        assert!(open_stream_js(&setup, &refused).await.is_err());
+        match parse_stream_web(&setup, &refused).await {
+            Err(Error::UnknownCriticalExtension(id)) => assert_eq!(id, critical),
+            other => panic!("expected UnknownCriticalExtension, got {:?}", other.err()),
+        }
+
+        let ignored =
+            seal_stream_3(&setup, &mut rng, &plain, &[(0x0001, b"one"), (0x7fff, b"")]).await;
+        let (plain2, _) = open_stream_js(&setup, &ignored)
+            .await
+            .expect("unknown non-critical extensions are ignored");
+        assert_eq!(plain2, plain);
     }
 }
