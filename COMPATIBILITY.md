@@ -131,16 +131,32 @@ in either direction.
 
 ```
 # <registry> <package> <versions...>
-crates.io pg-core 0.6.13 0.5.10
-npm @e4a/pg-wasm 0.6.13
+crates.io pg-core 0.7.1 0.6.16 0.5.10
+npm @e4a/pg-wasm 0.7.1 0.6.16
 npm @e4a/pg-js 2.6.0 1.11.0
 ```
 
-Checked against the registries on 2026-11-19. A producer publishing a new
+Checked against the registries on 2026-12-08. A producer publishing a new
 version moves a pin; a line leaves the list only through the deprecation
 process below. The npm version of `@e4a/pg-wasm` tracks the released `pg-core`
 version rather than `pg-wasm/Cargo.toml`, so read that pin from npm and not
 from the crate manifest.
+
+Three rows need a word:
+
+- `pg-core` 0.5.10 is no longer one of the last two minors. It stays under
+  the 12-month rule: 0.6.0 was published 2026-05-13, so 0.5 is in the window
+  until 2027-05-13 at the earliest.
+- `pg-core` 0.6 is pinned at 0.6.16. There is no 0.6.17: the release prepared
+  under that number went out as 0.7.0.
+- `@e4a/pg-wasm` 0.7.1 is listed ahead of its window. No supported `pg-js`
+  resolves it yet ([postguard-js#301]), since both depend on `^0.6`. It is here
+  because it is the only published JavaScript reader that opens container
+  format 3, and without it nothing holds the format-3 containers HEAD seals to
+  a published JavaScript reader.
+
+0.7.0 is on neither row. It is not the highest patch of its line, and it
+opens format 3 in memory mode only.
 
 Live consumers of this list, both in `.github/workflows/build.yml`:
 
@@ -148,10 +164,13 @@ Live consumers of this list, both in `.github/workflows/build.yml`:
   published `pg-core`
 - `wire-compat-js` ([#261]): opens the same bytes with the published npm readers
 
-Both also hand every reader the format-3 containers in the same set, which it
-predates, and require a version error from it ([#341]). Each case runs in its
-own child process, so a reader that aborts on the bytes is reported as an
-abort and never counted as a refusal.
+Both hold every reader to each container in the set by the formats that
+reader opens ([#341]). A reader that predates format 3 must refuse the
+format-3 containers with a version error. A reader that opens format 3, which
+is every release from 0.7.1 on, must open them, in memory and in streaming
+mode, and must refuse the ones carrying an unknown critical extension with the
+error that says so. Each case runs in its own child process, so a reader that
+aborts on the bytes is reported as an abort and never counted as a refusal.
 
 Neither is a required check on its own. [#262] replaced the two per-language
 contexts with the single `wire-compat` job, whose display name **`Wire compat`**
@@ -244,6 +263,7 @@ Skipping step 2 is how you break the consumers you cannot see.
 [#341]: https://github.com/privacybydesign/postguard/issues/341
 [postguard-js]: https://github.com/privacybydesign/postguard-js
 [postguard-js#131]: https://github.com/privacybydesign/postguard-js/issues/131
+[postguard-js#301]: https://github.com/privacybydesign/postguard-js/issues/301
 [postguard-e2e]: https://github.com/privacybydesign/postguard-e2e
 [postguard-e2e#19]: https://github.com/privacybydesign/postguard-e2e/issues/19
 [postguard-e2e#21]: https://github.com/privacybydesign/postguard-e2e/issues/21

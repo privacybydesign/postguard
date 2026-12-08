@@ -15,7 +15,7 @@
 //! id                       `<package>@<version>`, used in failure messages
 //! package, version         as published on npm
 //! specifier                the npm alias it is installed under
-//! wireVersion              the container format this reader speaks
+//! wireVersions             the container formats this reader opens
 //! cannotOpen               mode -> why this reader cannot open it
 //! privateSignatureVisible  does it surface the private signing policy at all
 //! load(artifacts)          prepare once per case process -> handle
@@ -33,21 +33,23 @@ import { pgWasmReader } from './readers/pg-wasm.mjs';
 /**
  * Every published reader in the support window.
  *
- * `wireVersion` is declared rather than read from the package: unlike the Rust
- * half, which imports the published crate's own `VERSION_V3`, nothing on the JS
- * side exports the constant. It decides what the reader is held to for each
- * case (`expectation.mjs`): open the cases in this format, refuse every other
- * one with a version error. Set it on an entry for a reader that speaks another
- * format; one that speaks two needs it widened to a list.
+ * `wireVersions` is declared rather than read from the package: unlike the
+ * Rust half, which imports the published crate's own constants, nothing on the
+ * JS side exports them. It decides what the reader is held to for each case
+ * (`expectation.mjs`): open the cases in these formats, refuse every other one
+ * with a version error. An entry that does not set it opens format 2 alone,
+ * which is every release up to 0.6. `@e4a/pg-wasm` opens format 3 as well from
+ * 0.7.1 on (0.7.0 opens it in memory mode only and is not listed).
  *
  * @returns {object[]}
  */
 export function readers() {
   return [
-    pgWasmReader({ version: '0.6.13', specifier: 'pg-wasm-0-6-13' }),
+    { ...pgWasmReader({ version: '0.7.1', specifier: 'pg-wasm-0-7-1' }), wireVersions: [2, 3] },
+    pgWasmReader({ version: '0.6.16', specifier: 'pg-wasm-0-6-16' }),
     pgJsReader({ version: '2.6.0', specifier: 'pg-js-2-6-0', surfacesUnsealResult: true }),
     pgJsReader({ version: '1.11.0', specifier: 'pg-js-1-11-0', surfacesUnsealResult: false }),
-  ].map((reader) => ({ wireVersion: WIRE_VERSION, ...reader }));
+  ].map((reader) => ({ wireVersions: [WIRE_VERSION], ...reader }));
 }
 
 /**

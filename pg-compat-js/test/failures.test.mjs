@@ -141,17 +141,42 @@ const VERSION_ERROR = new Error('wrong version, expected: 2, found: 3');
 
 test('a newer format is a version refusal, and the manifest refusal is for its readers', () => {
   const kase = { wireVersion: 3, refusal: 'UnknownCriticalExtension' };
-  assert.deepEqual(expectation({ wireVersion: 2 }, kase), {
+  assert.deepEqual(expectation({ wireVersions: [2] }, kase), {
     kind: 'refuseVersion',
     expected: 2,
     found: 3,
   });
-  assert.deepEqual(expectation({ wireVersion: 3 }, kase), {
+  assert.deepEqual(expectation({ wireVersions: [3] }, kase), {
     kind: 'refuse',
     error: 'UnknownCriticalExtension',
   });
-  assert.deepEqual(expectation({ wireVersion: 3 }, { wireVersion: 3, refusal: null }), {
+  assert.deepEqual(expectation({ wireVersions: [3] }, { wireVersion: 3, refusal: null }), {
     kind: 'open',
+  });
+});
+
+test('a reader of two formats opens both and names the newer one when it refuses', () => {
+  // Every release from 0.7.1 on. It opens a case in either format, refuses by
+  // name where the manifest says to, and a format newer than both gets the
+  // version error with the newer of its two as `expected`, which is what such a
+  // reader reports.
+  const both = { wireVersions: [2, 3] };
+  assert.deepEqual(expectation(both, { wireVersion: 2, refusal: null }), { kind: 'open' });
+  assert.deepEqual(expectation(both, { wireVersion: 3, refusal: null }), { kind: 'open' });
+  assert.deepEqual(expectation(both, { wireVersion: 3, refusal: 'UnknownCriticalExtension' }), {
+    kind: 'refuse',
+    error: 'UnknownCriticalExtension',
+  });
+  assert.deepEqual(expectation(both, { wireVersion: 4, refusal: null }), {
+    kind: 'refuseVersion',
+    expected: 3,
+    found: 4,
+  });
+  // The order the formats are listed in does not decide which is newest.
+  assert.deepEqual(expectation({ wireVersions: [3, 2] }, { wireVersion: 4, refusal: null }), {
+    kind: 'refuseVersion',
+    expected: 3,
+    found: 4,
   });
 });
 

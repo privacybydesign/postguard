@@ -7,9 +7,11 @@ crate opens that set with **published** `pg-core` releases from crates.io. A
 red run means a wire change is not additive: containers produced after it ships
 would be unreadable by SDKs already pinned by external consumers.
 
-The set also holds containers in format 3, which every published reader
-predates ([#341]). Those are the other half of the gate: each published reader
-must refuse them with a version error, and must not abort on them.
+The set also holds containers in format 3 ([#341]). Those are the other half
+of the gate. A published reader that predates the format must refuse them with
+a version error, and must not abort on them. One that opens it, which is every
+release from 0.7.1 on, must open them, and must refuse the ones the manifest
+says a reader of that format refuses.
 
 This crate is deliberately outside the workspace (the root `Cargo.toml` lists it
 under `exclude`) so that `pg-core` resolves from crates.io rather than from
@@ -43,26 +45,28 @@ a single case by hand:
 
 ```sh
 cargo run --manifest-path pg-compat/Cargo.toml --locked --bin pg-compat-case -- \
-  "$PWD/target/wire-compat/artifacts" 0.6.13 mem
+  "$PWD/target/wire-compat/artifacts" 0.6.16 mem
 ```
 
 ### Opening and refusing
 
-Each case is in one container format (`wireVersion`), and each reader speaks
-one. Where they match, the reader must open the case for every recipient and
-recover what the manifest promises. Where they differ, the reader must refuse
-the case with `IncorrectVersion { expected, found }`, its own version and the
-case's. A case the manifest gives a `refusal` must be refused with that error
-by a reader that speaks its format. No published reader speaks format 3 yet,
-so today only HEAD's own read-back (`pg-core/tests/sample_sealer.rs`) checks
-those.
+Each case is in one container format (`wireVersion`), and each reader opens
+one or two (`wire_versions`): format 2 up to 0.6, formats 2 and 3 from 0.7.1
+on. Where the case's format is one the reader opens, the reader must open the
+case for every recipient and recover what the manifest promises. Where it is
+not, the reader must refuse the case with `IncorrectVersion { expected, found
+}`: the newest format it opens, and the case's. A case the manifest gives a
+`refusal` must be refused with that error by a reader that opens its format.
+0.7.1 is the first pinned reader that does, so it is held to the two
+critical-extension cases, as HEAD's own read-back
+(`pg-core/tests/sample_sealer.rs`) is.
 
 "Did not open" is not the assertion for a refusal. Three outcomes look like
 that from outside, and only one passes:
 
 - a clean refusal: the child exits 0 and prints a `refused cleanly` line per
-  recipient, after matching the published crate's typed `IncorrectVersion` by
-  its fields;
+  recipient, after matching the published crate's typed error: `IncorrectVersion`
+  by its fields, a `refusal` the manifest names by its variant;
 - an abort: the child dies on a signal, or exits non-zero with nothing on
   stdout. That is the allocation abort a shifted header causes, reported as
   `reader died on signal 6 instead of refusing the container with a typed
@@ -80,14 +84,15 @@ The list of published readers is the support window declared in [#252]; the
 manifest here and that document are meant to be the same list. Adding one is two
 lines:
 
-1. `pg-compat/Cargo.toml`: `pg-core-0-7-0 = { package = "pg-core", version = "=0.7.0", features = ["stream"] }`
-2. `pg-compat/src/lib.rs`: `reader!(v0_7_0, pg_core_0_7_0, "0.7.0");` plus an
-   entry in `readers()`.
+1. `pg-compat/Cargo.toml`: `pg-core-0-8-0 = { package = "pg-core", version = "=0.8.0", features = ["stream"] }`
+2. `pg-compat/src/lib.rs`: `reader!(v0_8_0, pg_core_0_8_0, "0.8.0", [VERSION_2, VERSION_3]);`
+   plus an entry in `readers()`.
 
-A reader that opens format 3 will also speak format 2, and `Reader` holds one
-container format today. Adding the first such release means widening
-`wire_version` to a set; until then the gate reports that release opening the
-format-3 cases it was told to refuse.
+The last argument of `reader!` names the constants in that release's `consts`
+for the container formats it opens, so the list is read out of the published
+crate. `tests/wire_compat.rs` fails a reader that has no case to open in a
+format it lists, so a release that opens a format no case is sealed in needs
+the sample set to grow first.
 
 Each version is a separate crate with separate types, which is why the check
 body is a macro instantiated per version rather than a generic function.
@@ -265,11 +270,11 @@ artifact's name. `pg-core/tests/sample_sealer.rs` holds the sealer to that.
 
 Read a green run carefully. The header is a length-prefixed region and `bincode`
 ignores trailing bytes, so a field appended at the *end* of `Header` really does
-still open with 0.6.13. A field inserted anywhere else, a changed field type, or
+still open with 0.6.16. A field inserted anywhere else, a changed field type, or
 a reordering shifts every following byte and the set stops opening.
 
 How it stops opening is worth knowing, because it is not a decode error. The
-shifted bytes make 0.6.13 read a garbage length prefix and attempt a
+shifted bytes make 0.6.16 read a garbage length prefix and attempt a
 multi-gigabyte allocation, which aborts the process rather than returning
 `Err`. That is why each case runs in its own child: the gate reports the
 aborted case by name and carries on with the rest, so the failure list still
@@ -277,7 +282,7 @@ tells you whether the break is in the header, the payload, or one mode only.
 Expect lines like:
 
 ```text
-pg-core 0.6.13: mem: reader died on signal 6 before it could report: memory allocation of 21474836480 bytes failed
+pg-core 0.6.16: mem: reader died on signal 6 before it could report: memory allocation of 21474836480 bytes failed
 ```
 
 A container whose version a reader does not speak is refused at the version

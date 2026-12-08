@@ -17,7 +17,11 @@ import { REFUSED_CLEANLY } from '../src/expectation.mjs';
 import { artifactsDir, findCase, readManifest } from '../src/manifest.mjs';
 import { runCase, runRefusalCase } from '../src/run-case.mjs';
 
-const WASM_READER = '@e4a/pg-wasm@0.6.13';
+/** The newest reader that predates container format 3, for the version refusal. */
+const WASM_READER = '@e4a/pg-wasm@0.6.16';
+
+/** The newest reader that opens container format 3, for the manifest's `refusal`. */
+const WASM_READER_FORMAT_3 = '@e4a/pg-wasm@0.7.1';
 
 /** A throwaway copy of the sample set, for `damage` to break. */
 async function withDamagedSet(damage, body) {
@@ -154,6 +158,83 @@ test('a version error about another version is reported', async () => {
       assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
       assert.ok(
         failures.every((f) => f.includes('found: 3') && f.includes('found: 4')),
+        JSON.stringify(failures),
+      );
+    },
+  );
+});
+
+/** Set the `refusal` the manifest names for one case. */
+async function setRefusal(dir, name, refusal) {
+  const path = join(dir, 'manifest.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  findCase(manifest, name).refusal = refusal;
+  await writeFile(path, JSON.stringify(manifest));
+}
+
+test('a format-3 case the reader opens where the manifest says refuse is reported', async () => {
+  // A reader that opens format 3 is held to the manifest's `refusal`. A
+  // well-formed format-3 container the manifest marks as one to refuse is the
+  // reachable version of a reader letting one through: it opens, which is
+  // right for the bytes and wrong for what the gate was told.
+  await withDamagedSet(
+    (dir) => setRefusal(dir, 'format3-mem', 'UnknownCriticalExtension'),
+    async (dir) => {
+      const kase = findCase(await readManifest(dir), 'format3-mem');
+      const failures = runRefusalCase(dir, WASM_READER_FORMAT_3, kase);
+      assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
+      assert.ok(
+        failures.every((f) =>
+          f.includes('opened, where it must be refused (with UnknownCriticalExtension)'),
+        ),
+        JSON.stringify(failures),
+      );
+    },
+  );
+});
+
+test('a format-3 case refused with another error than the manifest names is reported', async () => {
+  // The error the manifest names, not any error. The critical-extension
+  // container with a broken prelude is refused too, with the not-PostGuard
+  // error, which is the reader stopping before it reached the extension.
+  await withDamagedSet(
+    async (dir) => {
+      const path = join(dir, 'format3-stream-critical-extension.bin');
+      const bytes = await readFile(path);
+      bytes[0] ^= 0xff;
+      await writeFile(path, bytes);
+    },
+    async (dir) => {
+      const kase = findCase(await readManifest(dir), 'format3-stream-critical-extension');
+      const failures = runRefusalCase(dir, WASM_READER_FORMAT_3, kase);
+      assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
+      assert.ok(
+        failures.every(
+          (f) =>
+            f.includes('does not start with the expected prelude') &&
+            f.includes('(with UnknownCriticalExtension)'),
+        ),
+        JSON.stringify(failures),
+      );
+      assert.ok(
+        failures.every((f) => !f.includes(REFUSED_CLEANLY)),
+        JSON.stringify(failures),
+      );
+    },
+  );
+});
+
+test('a format-3 case the reader cannot open is reported', async () => {
+  // The opening half for format 3. The critical-extension container with its
+  // `refusal` taken out of the manifest is one the reader is told to open and
+  // does not.
+  await withDamagedSet(
+    (dir) => setRefusal(dir, 'format3-mem-critical-extension', null),
+    (dir) => {
+      const failures = runCase(dir, WASM_READER_FORMAT_3, 'format3-mem-critical-extension');
+      assert.equal(failures.length, 2, `one per recipient: ${JSON.stringify(failures)}`);
+      assert.ok(
+        failures.every((f) => f.includes('unknown critical header extension')),
         JSON.stringify(failures),
       );
     },

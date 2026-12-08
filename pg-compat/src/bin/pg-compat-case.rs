@@ -6,8 +6,9 @@
 //!
 //! For a case the reader must open, it prints one line per failure and exits
 //! 1, or exits 0 when the case opens. For a case the reader must refuse (one in
-//! a container format the reader predates), it prints one `refused cleanly`
-//! line per recipient and exits 0 when every recipient was refused the way
+//! a container format the reader predates, or one the manifest says a reader
+//! of its format must refuse), it prints one `refused cleanly` line per
+//! recipient and exits 0 when every recipient was refused the way
 //! [`pg_compat::Expectation`] requires, or prints the failures and exits 1. The
 //! gate (`tests/wire_compat.rs`) runs one of these per case so that a reader
 //! that aborts on a shifted header only loses its own case, and so that the
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let failures = match expectation(reader.wire_version, case) {
+    let failures = match expectation(reader.wire_versions, case) {
         Expectation::Open => (reader.verify_case)(&dir, &manifest, case),
         want => {
             let mut failures = Vec::new();

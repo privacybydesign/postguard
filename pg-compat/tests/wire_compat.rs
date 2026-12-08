@@ -1,6 +1,8 @@
 //! The gate itself: HEAD-sealed bytes must open with every published
-//! `pg-core` in the support window, and the containers in a format a published
-//! reader predates must be refused by it cleanly.
+//! `pg-core` in the support window, in every container format that reader
+//! opens, and the containers it must refuse must be refused by it cleanly:
+//! those in a format it predates, and those the manifest says a reader of
+//! their format must refuse.
 //!
 //! ```text
 //! cargo run -p pg-core --features stream,test --example seal-samples -- target/wire-compat/artifacts
@@ -53,23 +55,26 @@ fn published_readers_open_the_head_sealed_sample_set() {
     let runner = Path::new(CASE_RUNNER);
     let mut failures = Vec::new();
     for reader in &readers {
-        let mut opened = 0;
+        let mut opened = Vec::new();
         for case in &manifest.cases {
-            if expectation(reader.wire_version, case) != Expectation::Open {
+            if expectation(reader.wire_versions, case) != Expectation::Open {
                 continue;
             }
             failures.extend(run_case(runner, &dir, &scratch, reader.version, &case.name));
-            opened += 1;
+            opened.push(case.wire_version);
         }
 
-        // A reader with nothing to open is a reader nothing tests: the set lost
-        // the format it speaks, or the reader left the window.
-        if opened == 0 {
-            failures.push(format!(
-                "pg-core {}: the sample set holds no case in format {}, the one this reader \
-                 speaks, so it is not being tested",
-                reader.version, reader.wire_version,
-            ));
+        // A format the reader opens with no case in it is a format nothing
+        // tests that reader on: the set lost it, or the reader's list is wrong.
+        // Per format, so that a reader of two formats cannot pass on one.
+        for wire_version in reader.wire_versions {
+            if !opened.contains(wire_version) {
+                failures.push(format!(
+                    "pg-core {}: the sample set holds no case in format {wire_version} for this \
+                     reader to open, so it is not being tested on a format it reads",
+                    reader.version,
+                ));
+            }
         }
     }
 
@@ -92,8 +97,12 @@ fn published_readers_open_the_head_sealed_sample_set() {
 /// with a version error, in its child process, and must not die on the bytes.
 /// [`run_refusal_case`] is what keeps those apart; an assertion that the case
 /// merely did not open would pass both.
+///
+/// A reader that opens the format is held to the manifest's `refusal` in the
+/// same way: the container with an unknown critical extension must be refused
+/// with the error that says so, and with no other.
 #[test]
-fn published_readers_refuse_newer_formats_cleanly() {
+fn published_readers_refuse_what_they_must_cleanly() {
     let (dir, manifest) = sample_set();
     let scratch = scratch();
 
@@ -106,7 +115,7 @@ fn published_readers_refuse_newer_formats_cleanly() {
     for reader in &readers {
         let mut modes = Vec::new();
         for case in &manifest.cases {
-            if expectation(reader.wire_version, case) == Expectation::Open {
+            if expectation(reader.wire_versions, case) == Expectation::Open {
                 continue;
             }
             let case_failures = run_refusal_case(runner, &dir, &scratch, reader.version, case);
@@ -117,13 +126,14 @@ fn published_readers_refuse_newer_formats_cleanly() {
             modes.push(case.mode.as_str());
         }
 
-        // Without a newer-format case per mode, nothing here holds that
-        // reader's version check to anything, and this test passes empty.
+        // Without a case to refuse per mode, nothing here holds that reader's
+        // version check, or its criticality check if it opens format 3, to
+        // anything, and this test passes empty.
         for mode in ["memory", "stream"] {
             if !modes.contains(&mode) {
                 failures.push(format!(
-                    "pg-core {}: the sample set holds no {mode}-mode case in a format this reader \
-                     predates, so nothing checks that it refuses one cleanly",
+                    "pg-core {}: the sample set holds no {mode}-mode case this reader must \
+                     refuse, so nothing checks that it refuses one cleanly",
                     reader.version,
                 ));
             }
@@ -132,10 +142,11 @@ fn published_readers_refuse_newer_formats_cleanly() {
 
     assert!(
         failures.is_empty(),
-        "published pg-core does not refuse a container format it predates cleanly:\n  {}\n\n\
-         A published reader has to fail with a version error on a newer format. Aborting on \
-         the bytes, or failing somewhere past the version field, means the format change \
-         reaches installed readers as something other than \"too new\".",
+        "published pg-core does not refuse a container it must refuse cleanly:\n  {}\n\n\
+         A published reader has to fail with a version error on a format it predates, and \
+         with the error the manifest names on a container of a format it opens. Aborting on \
+         the bytes, or failing with another error, means the container reaches installed \
+         readers as something other than what it is.",
         failures.join("\n  "),
     );
 

@@ -1,6 +1,8 @@
 //! The gate: HEAD-sealed bytes must open with every published JS reader in the
-//! support window, and the containers in a format a published reader predates
-//! must be refused by it cleanly.
+//! support window, in every container format that reader opens, and the
+//! containers it must refuse must be refused by it cleanly: those in a format
+//! it predates, and those the manifest says a reader of their format must
+//! refuse.
 //!
 //! ```text
 //! cargo run -p pg-core --features stream,test --example seal-samples -- target/wire-compat/artifacts
@@ -96,16 +98,19 @@ test('the support window covers the whole sample set', async () => {
 
   for (const reader of window) {
     const mine = entries.filter((e) => e.reader === reader);
-    if (!mine.some((e) => e.want.kind === 'open')) {
-      failures.push(
-        `${reader.id}: no case in scope is in the format it speaks, so it is not being tested; ` +
-          'either the sample set lost the modes it reads or this reader should leave the ' +
-          'support window',
-      );
+    // Per format, so that a reader of two formats cannot pass on one of them.
+    for (const wireVersion of reader.wireVersions) {
+      if (!mine.some((e) => e.want.kind === 'open' && e.kase.wireVersion === wireVersion)) {
+        failures.push(
+          `${reader.id}: no case in scope is in format ${wireVersion} for it to open, so it is ` +
+            'not being tested on a format it reads; either the sample set lost the modes it ' +
+            'reads or this reader should leave the support window',
+        );
+      }
     }
     if (!mine.some((e) => e.want.kind !== 'open')) {
       failures.push(
-        `${reader.id}: no case in scope is in a format it predates, so nothing checks that it ` +
+        `${reader.id}: no case in scope is one it must refuse, so nothing checks that it ` +
           'refuses one cleanly',
       );
     }
@@ -142,13 +147,15 @@ test('published JS readers open the HEAD-sealed sample set', async () => {
   }
 });
 
-test('published JS readers refuse a newer container format cleanly', async () => {
+test('published JS readers refuse what they must cleanly', async () => {
   const { dir, entries } = await plan();
 
   // #341: a published reader meeting a format it predates must fail with a
   // version error, in its child process, and must not die on the bytes.
   // `runRefusalCase` is what keeps those apart; an assertion that the case
-  // merely did not open would pass both.
+  // merely did not open would pass both. A reader that opens the format is held
+  // to the manifest's `refusal` the same way: the container with an unknown
+  // critical extension must be refused with the error that says so.
   const failures = [];
   const refusedBy = new Map();
   for (const { reader, kase, want } of entries) {
@@ -163,10 +170,11 @@ test('published JS readers refuse a newer container format cleanly', async () =>
 
   assert.ok(
     failures.length === 0,
-    'published pg-wasm/pg-js do not refuse a container format they predate cleanly:\n  ' +
+    'published pg-wasm/pg-js do not refuse a container they must refuse cleanly:\n  ' +
       `${failures.join('\n  ')}\n\nA published reader has to fail with a version error on a ` +
-      'newer format. Dying on the bytes, or failing somewhere past the version field, means ' +
-      'the format change reaches installed readers as something other than "too new".',
+      'format it predates, and with the error the manifest names on a container of a format ' +
+      'it opens. Dying on the bytes, or failing with another error, means the container ' +
+      'reaches installed readers as something other than what it is.',
   );
 
   for (const [name, readerIds] of refusedBy) {
