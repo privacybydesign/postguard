@@ -1,5 +1,4 @@
 #![doc = include_str!("../README.md")]
-#![no_std]
 #![doc(
     html_favicon_url = "https://postguard.eu/favicon.ico",
     html_logo_url = "https://postguard.eu/pg_logo_no_text.svg"
@@ -164,10 +163,9 @@
 //! = DEM.Enc(M (*) || STREAM SIG (*) || STREAM SIG LEN (4))
 //! ```
 
-#[cfg(test)]
-extern crate std;
-
-// We depend on alloc for String, Vec and BTreeMap/HashMap.
+// The crate links std, but its code imports String, Vec and BTreeMap through
+// `alloc::` paths and uses alloc's `vec!` and `format!`. std re-exports the
+// same items, so both spellings name the same types.
 #[macro_use]
 extern crate alloc;
 

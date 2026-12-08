@@ -36,7 +36,8 @@ pub fn deserialize_with_len<T: DeserializeOwned>(bytes: &[u8]) -> Result<(T, usi
 
 /// Serialize `value` and append the bytes to `out`. Replaces the
 /// `bincode::serialize_into(&mut Vec<u8>, …)` pattern from bincode 1.x without
-/// requiring `std::io::Write` (pg-core is `no_std + alloc`).
+/// requiring `std::io::Write`, which bincode-next only offers behind its `std`
+/// feature (pg-core enables `alloc` and `serde` only).
 #[cfg(feature = "stream")]
 #[inline]
 pub fn serialize_into_vec<T: Serialize + ?Sized>(
