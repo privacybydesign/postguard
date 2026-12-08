@@ -645,9 +645,18 @@ fn the_semver_gate_still_calls_the_script_this_repo_pins() {
         "semver-checks no longer passes SEMVER_RELEASE_TYPE from the declaration step, so \
          either every breaking change fails the gate or none of them do",
     );
+    assert!(
+        check.contains("SEMVER_BASE_REV: ${{ github.event.pull_request.base.sha }}"),
+        "semver-checks no longer passes the pull request's base sha, so the script cannot \
+         see a break the base already declared. From the first `!` commit on `main` until \
+         that major is published, every pull request that touches pg-core is then red for \
+         a break it did not make",
+    );
 
-    // The `!` in the PR *title* is the only accepted declaration, and this is
-    // where that is enforced. A body-only `BREAKING CHANGE:` footer must never
+    // The `!` in the PR *title* is the only declaration a pull request can
+    // make for itself, and this is where that is enforced. (A `!` already on a
+    // commit of its base counts too; that is the SEMVER_BASE_REV assertion
+    // above.) A body-only `BREAKING CHANGE:` footer must never
     // be honoured: this repo squash-merges with COMMIT_MESSAGES, so the body
     // never reaches the commit release-plz reads, and a `fix(pg-core):` subject
     // would then cut a patch release of a break the gate had waved through.
