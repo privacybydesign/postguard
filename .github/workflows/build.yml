@@ -402,11 +402,17 @@ jobs:
             echo "No '!' in the PR title; any breaking change will fail the gate."
           fi
 
+      # The base sha as well: once a `!` commit that touches pg-core is on the
+      # base, every later pull request shows that break against the published
+      # release until the major ships. The script reads the base's commits
+      # since the last pg-core release and takes such a commit as declared, so
+      # those pull requests are not red for a break they did not make.
       - name: Check the public API
         if: steps.changes.outputs.api == 'true'
         shell: bash
         env:
           SEMVER_RELEASE_TYPE: ${{ steps.declared.outputs.release_type }}
+          SEMVER_BASE_REV: ${{ github.event.pull_request.base.sha }}
         run: ./scripts/semver-checks.sh
   # The Node half of the same gate (#261): the containers wire-compat-rust
   # sealed must also open with the published npm readers in COMPATIBILITY.md's
