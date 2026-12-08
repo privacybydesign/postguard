@@ -216,6 +216,11 @@ const MAP_BUDGET_TEST_COMMAND: &str = "scripts/map-budget-test.sh";
 /// [`the_changed_paths_scripts_self_test_runs_in_ci`].
 const CHANGED_PATHS_TEST_COMMAND: &str = "scripts/changed-paths-test.sh";
 
+/// The command behind `build.yml`'s `tracked-ignored` job (#275): every file
+/// that is tracked *and* matched by an ignore rule. Empty on a healthy tree.
+/// See [`no_file_may_be_both_tracked_and_ignored`].
+const TRACKED_IGNORED_COMMAND: &str = "git ls-files -ci --exclude-standard";
+
 /// `test-wasm-browsers`'s corrected step (#416): a bare `run:` invoking
 /// `wasm-pack test` directly, with the browser flag intact and no backslash
 /// ahead of it. The backslash at `build.yml:107` was an artifact of
@@ -372,6 +377,20 @@ fn step_with<'a>(steps: &'a [String], needle: &str, file: &str) -> &'a str {
         found.len(),
     );
     found[0]
+}
+
+/// Whether a step carries an `if:` in either place YAML lets it sit: as the
+/// step's first key, behind the `- ` that opens the step (`- if: ...`, the
+/// form `build.yml`'s clippy matrix uses), or as a later key on a line of its
+/// own. [`steps`] keeps the `      - ` on each step's first line, so trimming
+/// whitespace alone leaves `- if:` and misses the first form (#526 review).
+/// [`a_step_level_if_is_found_in_either_position`] holds this to both.
+fn step_has_if(step: &str) -> bool {
+    step.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("- ").map_or(line, str::trim_start);
+        line.starts_with("if:")
+    })
 }
 
 /// The paths of the single path filter in a job: the `FILTERS` block its
@@ -1585,4 +1604,85 @@ fn the_dotnet_publish_scripts_self_tests_run_in_ci() {
 
     step_with(&steps, "scripts/nuget-login-test.sh", BUILD_WORKFLOW);
     step_with(&steps, "scripts/nupkg-check-test.sh", BUILD_WORKFLOW);
+}
+
+/// A file that is tracked and also matched by `.gitignore` stops release-plz
+/// (#273). #241 committed fixtures that root `.gitignore`'s `*.pem` matched,
+/// and `delivery.yml`'s `Release-plz PR` job failed for two weeks while
+/// `Release-plz release` stayed green. The `tracked-ignored` job (#275) catches
+/// that on the PR that causes it.
+///
+/// What would quietly undo it: deleting the job, guarding it with an `if:` or a
+/// path filter (a `.gitignore` edit or a new file anywhere can cause the
+/// state, so no path list is narrow enough), or keeping the command and
+/// dropping the `exit 1`, so the list is printed and the job stays green.
+#[test]
+fn no_file_may_be_both_tracked_and_ignored() {
+    let job = job(&workflow(BUILD_WORKFLOW), "tracked-ignored", BUILD_WORKFLOW);
+    let steps = steps(&job);
+
+    assert_eq!(
+        field(&job, "if"),
+        None,
+        "the `tracked-ignored` job has a job-level `if:`; it has to run on every push and PR",
+    );
+    assert!(
+        !job.contains("changed-paths.sh"),
+        "the `tracked-ignored` job is behind a path filter; a `.gitignore` edit or a new file \
+         anywhere can make a file tracked and ignored, so it has to run on every change",
+    );
+
+    step_with(&steps, "actions/checkout", BUILD_WORKFLOW);
+
+    let check = step_with(&steps, TRACKED_IGNORED_COMMAND, BUILD_WORKFLOW);
+    assert!(
+        !step_has_if(check),
+        "the step running {TRACKED_IGNORED_COMMAND:?} has an `if:`, so it can be skipped while \
+         the job reports green",
+    );
+    assert!(
+        check.contains("exit 1"),
+        "the step running {TRACKED_IGNORED_COMMAND:?} never exits non-zero, so it prints the \
+         files release-plz will refuse to run on and the job still reports green",
+    );
+}
+
+/// The `if:` reader [`no_file_may_be_both_tracked_and_ignored`] relies on,
+/// held to both positions a step's `if:` can take. The first-key form slipped
+/// past the check the first time (#526 review): [`steps`] keeps the `- ` on a
+/// step's first line, so a reader that only trimmed whitespace never saw it,
+/// and a step guarded that way would be skipped on every PR while the job
+/// stayed green. The steps go through [`steps`] here, not straight to
+/// [`step_has_if`], so the reader is tested on the text it is really handed.
+///
+/// The third step is the shape the real check has: a `run:` block whose shell
+/// `if [ ... ]` must not read as a step-level `if:`.
+#[test]
+fn a_step_level_if_is_found_in_either_position() {
+    let job = "    steps:
+      - if: github.event_name == 'push'
+        run: first-key
+      - name: Later key
+        if: github.event_name == 'push'
+        run: later-key
+      - name: No guard
+        run: |
+          if [ -n \"$x\" ]; then
+            exit 1
+          fi
+";
+    let steps = steps(job);
+
+    assert!(
+        step_has_if(step_with(&steps, "first-key", BUILD_WORKFLOW)),
+        "a step whose first key is `if:` (`- if: ...`) reads as unguarded",
+    );
+    assert!(
+        step_has_if(step_with(&steps, "later-key", BUILD_WORKFLOW)),
+        "a step with `if:` on a later line reads as unguarded",
+    );
+    assert!(
+        !step_has_if(step_with(&steps, "No guard", BUILD_WORKFLOW)),
+        "a shell `if` inside a `run:` block reads as a step-level `if:`",
+    );
 }

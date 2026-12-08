@@ -89,6 +89,37 @@ jobs:
       - if: ${{ matrix.crate != 'pg-core' && matrix.crate != 'cryptify' }}
         run: cargo clippy --manifest-path ${{ matrix.crate }}/Cargo.toml --all-targets --all-features -- -D warnings
 
+  # No file may be both tracked and matched by a .gitignore rule (#275).
+  # release-plz refuses to run against a repo in that state. #241 committed
+  # fixtures that root .gitignore's `*.pem` matched, and delivery.yml's
+  # `Release-plz PR` job then failed for two weeks and twelve runs (#273) while
+  # `Release-plz release` stayed green, so the only symptom was a release PR
+  # that stopped updating. This check turns red on the PR that creates the
+  # state instead.
+  #
+  # No path filter and no `if:`: a change to any .gitignore, or a newly added
+  # file anywhere, can create the state, and the check needs only a checkout.
+  # It runs on every push and PR. `pg-core/tests/ci_wiring.rs` pins this job.
+  tracked-ignored:
+    name: No tracked-and-ignored files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List files that are tracked and ignored
+        shell: bash
+        run: |
+          conflicted=$(git ls-files -ci --exclude-standard)
+          if [ -n "$conflicted" ]; then
+            echo "::error::These files are tracked AND matched by .gitignore."
+            echo "$conflicted"
+            echo "release-plz refuses to run against this state (see #273)."
+            echo "Fix: add a negation to .gitignore, or git rm --cached the files."
+            exit 1
+          fi
+          echo "No file is both tracked and ignored."
+
   # The .NET SDK (#256). pg-dotnet is not a cargo crate, so the matrices above
   # do not reach it. The native library is built here, from this commit, and
   # NativeLibraryTests calls into it: a pg-ffi change that breaks the binding
