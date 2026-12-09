@@ -157,7 +157,7 @@ pub fn js_sign_challenge(
     context: &str,
     challenge: Uint8Array,
 ) -> Result<Uint8Array, JsValue> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let key: SigningKeyExt = serde_wasm_bindgen::from_value(key.into())?;
     let sig = sign_challenge(&key, context, &challenge.to_vec(), &mut rng);
@@ -230,7 +230,7 @@ pub async fn js_seal(
     options: ISealOptions,
     plain: Uint8Array,
 ) -> Result<Uint8Array, JsValue> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let mpk: PublicKey<CGWKV> = serde_wasm_bindgen::from_value(mpk)?;
 
@@ -271,7 +271,7 @@ pub async fn js_stream_seal(
     readable: RawReadableStream,
     writable: RawWritableStream,
 ) -> Result<(), JsValue> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let mpk: PublicKey<CGWKV> = serde_wasm_bindgen::from_value(mpk)?;
 

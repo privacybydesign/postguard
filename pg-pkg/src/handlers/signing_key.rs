@@ -16,7 +16,7 @@ pub async fn signing_key(
     body: Json<SigningKeyRequest>,
 ) -> Result<HttpResponse, crate::Error> {
     let sk = msk.get_ref();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     let AuthResult {
         con,

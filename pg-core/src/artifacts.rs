@@ -262,7 +262,7 @@ mod tests {
             K: IBKEM,
             K: MultiRecipient,
         {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let (pk, sk) = K::setup(&mut rng);
             let id1 = <K as IBKEM>::Id::derive_str("test1");
             let id2 = <K as IBKEM>::Id::derive_str("test2");
@@ -417,7 +417,7 @@ mod tests {
     mod sign {
         use super::super::{SigningKey, VerifyingKey};
         use ibs::gg::*;
-        use rand::Rng;
+        use rand::RngExt;
 
         struct SignSetup {
             pk: PublicKey,
@@ -425,10 +425,10 @@ mod tests {
         }
 
         fn default_signing_setup() -> SignSetup {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let (pk, sk) = ibs::gg::setup(&mut rng);
 
-            let id = Identity::from(rng.gen::<[u8; IDENTITY_BYTES]>());
+            let id = Identity::from(rng.random::<[u8; IDENTITY_BYTES]>());
             let usk = ibs::gg::keygen(&sk, &id, &mut rng);
 
             SignSetup { pk, usk }

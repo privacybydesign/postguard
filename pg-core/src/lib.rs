@@ -61,7 +61,7 @@
 //! use pg_core::test::TestSetup;
 //!
 //! # fn main() -> Result<(), Error> {
-//! let mut rng = rand::thread_rng();
+//! let mut rng = rand::rng();
 //! # let TestSetup {
 //! #     ibe_pk,
 //! #     ibs_pk,
@@ -109,7 +109,7 @@
                                                                                           
  # #[tokio::main]
  # async fn main() -> Result<(), Error> {
- let mut rng = rand::thread_rng();
+ let mut rng = rand::rng();
  # let setup = TestSetup::new(&mut rng);
  # let signing_key = &setup.signing_keys[0];
  # let vk = setup.ibs_pk;

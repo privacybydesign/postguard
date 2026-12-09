@@ -24,10 +24,14 @@ pg-core = { path = "../pg-core", features = ["web", "stream"] }
 wasm-bindgen = { version = "0.2.104" }
 js-sys = "0.3"
 web-sys = "0.3"
-rand = { version = "0.8.4" }
+rand = { version = "0.10" }
 serde = "1.0"
 wasm-streams = "0.3"
-getrandom = { version = "0.2", features = ["js"] }
+# rand 0.10 seeds its thread-local generator through getrandom 0.4, which has no
+# source of randomness on wasm32-unknown-unknown unless told the host is a
+# browser. This crate depends on wasm-bindgen unconditionally, which is the
+# case getrandom allows the feature for.
+getrandom = { version = "0.4", features = ["wasm_js"] }
 futures = "0.3"
 wasm-bindgen-futures = "0.4.54"
 serde-wasm-bindgen = "0.6.5"

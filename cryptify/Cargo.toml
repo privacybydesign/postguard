@@ -40,8 +40,4 @@ rusqlite = { version = "0.41.1", features = ["bundled"] }
 # sealing fixtures in the integration test harness. No effect on release builds.
 pg-core = { path = "../pg-core", version = "0.8.0", features = ["rust", "stream", "test"] }
 futures = "0.3"
-# pg-core's Sealer/TestSetup use rand 0.8 APIs; the rest of the crate uses
-# rand 0.10. Pin an 0.8 rand explicitly in dev-deps so test code can hand
-# pg-core a compatible RNG without a trait mismatch across major versions.
-rand08 = { package = "rand", version = "0.8" }
 

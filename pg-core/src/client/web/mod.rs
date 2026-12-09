@@ -35,7 +35,7 @@ use ibe::kem::cgw_kv::CGWKV;
 
 use js_sys::Error as JsError;
 use js_sys::Uint8Array;
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use wasm_bindgen::JsValue;
 
 use alloc::string::ToString;
@@ -96,7 +96,7 @@ struct MessageAndSignaturePrefix {
     sig: SignatureExt,
 }
 
-impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
+impl<'r, R: Rng + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
     /// Create a new [`Sealer`].
     pub fn new(
         mpk: &PublicKey<CGWKV>,

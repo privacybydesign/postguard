@@ -15,7 +15,7 @@ use crate::identity::{EncryptionPolicy, Policy};
 use aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Nonce};
 use ibe::kem::cgw_kv::CGWKV;
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 
 #[cfg(feature = "stream")]
 pub mod stream;
@@ -87,7 +87,7 @@ struct MessageAndSignaturePrefix {
     sig: SignatureExt,
 }
 
-impl<'r, R: RngCore + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
+impl<'r, R: Rng + CryptoRng> Sealer<'r, R, SealerMemoryConfig> {
     /// Create a new [`Sealer`].
     pub fn new(
         mpk: &PublicKey<CGWKV>,
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn test_seal_memory() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         // Alice email
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn test_seal_unseal_wrong_usk() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let pub_sign_key = &setup.signing_keys[0];
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn test_seal_unseal_wrong_id() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let pub_sign_key = &setup.signing_keys[0];
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_empty_input() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let res = Unsealer::<_, UnsealerMemoryConfig>::new(&[] as &[u8], &setup.ibs_pk);
         // Must not panic — should surface as NotPostGuard / FormatViolation.
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_truncated_after_preamble() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let pub_sign_key = &setup.signing_keys[0];
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_garbage_input() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         // 1 KiB of zeros — no valid prelude, no valid lengths.
         let garbage = vec![0u8; 1024];
@@ -412,7 +412,7 @@ mod tests {
         assert!(res.is_err());
     }
 
-    fn seal_memory<R: rand::RngCore + rand::CryptoRng>(setup: &TestSetup, rng: &mut R) -> Vec<u8> {
+    fn seal_memory<R: rand::Rng + rand::CryptoRng>(setup: &TestSetup, rng: &mut R) -> Vec<u8> {
         let pub_sign_key = &setup.signing_keys[0];
         let priv_sign_key = &setup.signing_keys[1];
         Sealer::<_, SealerMemoryConfig>::new(&setup.ibe_pk, &setup.policy, pub_sign_key, rng)
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_input_shorter_than_preamble() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         // One byte short of a preamble — preamble split must fail cleanly.
         let buf = vec![0u8; PREAMBLE_SIZE - 1];
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_truncated_inside_header() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
 
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_truncated_before_sig_len() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
 
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_truncated_inside_sig_bytes() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
 
@@ -526,7 +526,7 @@ mod tests {
     /// The attack: keep the preamble, header and ciphertext byte for byte, and
     /// replace only the header signature block with one made over the same
     /// header bytes by another signing key, carrying that key's policy.
-    fn swap_header_signature<R: rand::RngCore + rand::CryptoRng>(
+    fn swap_header_signature<R: rand::Rng + rand::CryptoRng>(
         sealed: &[u8],
         attacker: &crate::artifacts::SigningKeyExt,
         rng: &mut R,
@@ -579,7 +579,7 @@ mod tests {
     /// is reported as a sender mismatch rather than as a bad signature.
     #[test]
     fn test_unseal_rejects_swapped_header_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
 
@@ -605,7 +605,7 @@ mod tests {
     /// the same sender it always did.
     #[test]
     fn test_unseal_accepts_container_without_appended_policy() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
         let legacy = strip_pub_pol(&sealed, "Bob", &setup.usks[2]);
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn test_unseal_rejects_wrong_prelude() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let mut sealed = seal_memory(&setup, &mut rng);
 
@@ -649,7 +649,7 @@ mod tests {
 
     /// Seals [`MESSAGE`] for Bob and Charlie as format 3, with Alice's email as public and her
     /// BSN as private signing key — the same setup as [`seal_memory`].
-    fn seal_3<R: rand::RngCore + rand::CryptoRng>(
+    fn seal_3<R: rand::Rng + rand::CryptoRng>(
         setup: &TestSetup,
         rng: &mut R,
         extensions: &[(u16, &[u8])],
@@ -705,7 +705,7 @@ mod tests {
     /// Assembles a format-3 container from the first eight bytes of `preamble`, `header` (the
     /// header length is rewritten to match), a header signature over preamble ‖ header made with
     /// `signer`'s key and carrying `signer`'s policy, and `ct`.
-    pub(super) fn assemble_3<R: rand::RngCore + rand::CryptoRng>(
+    pub(super) fn assemble_3<R: rand::Rng + rand::CryptoRng>(
         preamble: &[u8],
         header: &[u8],
         signer: &crate::artifacts::SigningKeyExt,
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn test_format_3_round_trip() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
 
@@ -756,7 +756,7 @@ mod tests {
     /// Without the opt-in the sealer still writes format 2, which every published reader opens.
     #[test]
     fn test_default_is_format_2() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_memory(&setup, &mut rng);
 
@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn test_with_version_rejects_what_it_cannot_write() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         for version in [VERSION_0, VERSION_1, 4, u16::MAX] {
@@ -793,7 +793,7 @@ mod tests {
     /// sealing format 2 with one set fails instead of dropping it.
     #[test]
     fn test_format_2_refuses_to_seal_extensions() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         let res = Sealer::<_, SealerMemoryConfig>::new(
@@ -813,7 +813,7 @@ mod tests {
     /// container: not as format 3, and not as format 2 read from a format-3 layout.
     #[test]
     fn test_format_3_rejects_flipped_version_byte() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
 
@@ -845,7 +845,7 @@ mod tests {
 
     #[test]
     fn test_format_3_rejects_flipped_suite_byte() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
 
@@ -867,7 +867,7 @@ mod tests {
     /// `0` is reserved, so a zero-filled suite field fails loudly instead of naming a suite.
     #[test]
     fn test_format_3_rejects_suite_zero() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let mut sealed = seal_3(&setup, &mut rng, &[]);
         sealed[6..8].copy_from_slice(&[0, 0]);
@@ -884,7 +884,7 @@ mod tests {
     /// the AEAD-side policy copy from #347 is ever consulted.
     #[test]
     fn test_format_3_rejects_swapped_header_signature() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (preamble, header, _, ct) = split_3(&sealed);
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn test_format_3_rejects_modified_header() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (_, header, _, _) = split_3(&sealed);
@@ -925,7 +925,7 @@ mod tests {
     /// AEAD associated data.
     #[test]
     fn test_format_3_rejects_re_signed_modified_header() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (preamble, _, _, ct) = split_3(&sealed);
@@ -953,7 +953,7 @@ mod tests {
     /// stops that recipient is the message signature, which in format 3 covers the block too.
     #[test]
     fn test_format_3_message_signature_covers_header_signature_block() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (preamble, header, _, ct) = split_3(&sealed);
@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn test_format_3_rejects_unknown_critical_extension() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
 
         for id in [EXTENSION_CRITICAL, 0x8001, 0xffff] {
@@ -1020,7 +1020,7 @@ mod tests {
 
     #[test]
     fn test_format_3_ignores_unknown_non_critical_extension() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[(0x0001, b"one"), (0x7fff, b"")]);
 
@@ -1045,7 +1045,7 @@ mod tests {
             extensions: alloc::collections::BTreeMap<u16, Vec<u8>>,
         }
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (preamble, _, _, ct) = split_3(&sealed);
@@ -1077,7 +1077,7 @@ mod tests {
     /// implementation of format 3 has to authenticate exactly these bytes to interoperate.
     #[test]
     fn test_format_3_binding_covers_what_precedes_each_element() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
         let (preamble, header, block, ct) = split_3(&sealed);
@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn test_format_3_rejects_truncation() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let setup = TestSetup::new(&mut rng);
         let sealed = seal_3(&setup, &mut rng, &[]);
 

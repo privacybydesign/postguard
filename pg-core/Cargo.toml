@@ -14,10 +14,10 @@ repository = "https://github.com/privacybydesign/postguard"
 categories = ["cryptography"]
 
 [dependencies]
-ibe = { version = "0.3.0", features = ["cgwkv", "mkem"] }
-ibs =  "0.4.0"
+ibe = { version = "0.4.0", features = ["cgwkv", "mkem"] }
+ibs = "0.5.0"
 irma = { package = "irmars", version = "0.2.2" }
-rand = { version = "0.8", default-features = false }
+rand = { version = "0.10", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 subtle = "2.3"
@@ -50,11 +50,11 @@ tokio = { version = "1.24.3", features = ["full"] }
 tokio-util = { version = "0.7.4", features = ["compat"] }
 serde-transcode = "1.1.1"
 criterion = "0.8"
-rand = "0.8.5"
+rand = "0.10"
 # Reproducible-by-contract RNG for the wire-compat sample sealer. `StdRng` is
 # explicitly not guaranteed stable across rand releases; `ChaCha20Rng` is, and
 # it is already in the tree via rand's `std_rng`.
-rand_chacha = "0.3"
+rand_chacha = "0.10"
 futures = { version = "0.3", features = ["io-compat"] }
 futures-util = "0.3.25"
 
