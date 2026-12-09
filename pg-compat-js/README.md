@@ -73,8 +73,8 @@ broken harness also satisfies, and so is one asserting that bad bytes do not.
 | `@e4a/pg-wasm` 0.8.0 | the same | the same | also ahead of its window |
 | `@e4a/pg-wasm` 0.7.1 | the same | the same | the first release that opens format 3; also ahead of its window |
 | `@e4a/pg-wasm` 0.6.16 | every format-2 case | every format-3 case | both unsealers; the `pg-wasm` rows are the readers that cover memory mode |
-| `@e4a/pg-js` 2.6.0 | the format-2 `stream*` cases | the format-3 stream cases | through `PostGuard#open`, the path consumers use |
-| `@e4a/pg-js` 1.11.0 | the format-2 `stream*` cases | the format-3 stream cases | same, one major back |
+| `@e4a/pg-js` 2.7.0 | the format-2 `stream*` cases, and the format-3 stream cases that must open | the format-3 stream case with an unknown critical extension, by name | through `PostGuard#open`, the path consumers use; the first `pg-js` release that opens format 3 |
+| `@e4a/pg-js` 1.11.0 | the format-2 `stream*` cases | the format-3 stream cases | same, one major back; still on `@e4a/pg-wasm` 0.6 |
 
 Two things about that table are worth knowing before reading a green run.
 
@@ -108,7 +108,7 @@ version lands first:
 1. [`COMPATIBILITY.md`](../COMPATIBILITY.md): the version on that package's `npm`
    row in the `Reader list` block. It decides; the rest of this list is the gate
    catching up.
-2. `package.json`: `"pg-js-2-6-0": "npm:@e4a/pg-js@2.6.0"`. An alias, because
+2. `package.json`: `"pg-js-2-7-0": "npm:@e4a/pg-js@2.7.0"`. An alias, because
    several versions of one package have to coexist in one `node_modules`.
 3. `src/readers.mjs`: one more entry in `readers()`.
 4. `npm install`, and commit the lockfile it moves. CI installs with `npm ci`.
