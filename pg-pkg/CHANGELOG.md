@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.0](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.19...pg-pkg-v0.7.0) - 2026-12-09
+## [0.6.20](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.19...pg-pkg-v0.6.20) - 2026-12-09
 
 ### Other
 
-- *(deps)* [**breaking**] move to rand 0.10, with ibe 0.4 and ibs 0.5 ([#550](https://github.com/privacybydesign/postguard/pull/550))
+- *(deps)* move to rand 0.10, with ibe 0.4 and ibs 0.5 ([#550](https://github.com/privacybydesign/postguard/pull/550))
 
 ## [0.6.19](https://github.com/privacybydesign/postguard/compare/pg-pkg-v0.6.18...pg-pkg-v0.6.19) - 2026-12-08
 
