@@ -69,7 +69,8 @@ broken harness also satisfies, and so is one asserting that bad bytes do not.
 
 | reader | opens | refuses | notes |
 | --- | --- | --- | --- |
-| `@e4a/pg-wasm` 0.8.0 | every format-2 case, and the format-3 cases that must open | the two format-3 cases with an unknown critical extension, by name | opens format 3; listed ahead of its window, see `COMPATIBILITY.md` |
+| `@e4a/pg-wasm` 0.9.0 | every format-2 case, and the format-3 cases that must open | the two format-3 cases with an unknown critical extension, by name | opens format 3; listed ahead of its window, see `COMPATIBILITY.md`; the first release on `rand` 0.10 |
+| `@e4a/pg-wasm` 0.8.0 | the same | the same | also ahead of its window |
 | `@e4a/pg-wasm` 0.7.1 | the same | the same | the first release that opens format 3; also ahead of its window |
 | `@e4a/pg-wasm` 0.6.16 | every format-2 case | every format-3 case | both unsealers; the `pg-wasm` rows are the readers that cover memory mode |
 | `@e4a/pg-js` 2.6.0 | the format-2 `stream*` cases | the format-3 stream cases | through `PostGuard#open`, the path consumers use |
@@ -120,8 +121,8 @@ and labels it another.
 Set `wireVersions` on the entry when the reader opens anything other than
 format 2 alone (`VERSION_V3` in the published crates up to 0.6). Unlike the
 Rust half, which reads the constants out of the published crate, nothing on the
-JS side exports them, so the list is declared here. `@e4a/pg-wasm` 0.7.1 and
-0.8.0 list `[2, 3]`.
+JS side exports them, so the list is declared here. `@e4a/pg-wasm` 0.7.1,
+0.8.0 and 0.9.0 list `[2, 3]`.
 
 ## Why there is a PKG stub
 
