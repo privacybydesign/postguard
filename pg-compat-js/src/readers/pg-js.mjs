@@ -24,7 +24,7 @@ const MEMORY_UNSUPPORTED =
  *   under. `surfacesUnsealResult` is false for the 1.x line, which throws away
  *   what `StreamUnsealer.unseal()` returns and reports `public_identity()`
  *   instead: the header policy, unwrapped, and never the private signing
- *   policy. 2.x keeps the unseal result. Pinning that difference here rather
+ *   policy. 2.x and 3.x keep the unseal result. Pinning that difference here rather
  *   than hiding it means a 1.x reader that suddenly does report a private
  *   policy shows up as a mismatch instead of passing quietly.
  * @returns {object} a reader (see `../readers.mjs` for the contract)
