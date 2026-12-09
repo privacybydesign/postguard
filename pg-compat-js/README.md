@@ -73,7 +73,8 @@ broken harness also satisfies, and so is one asserting that bad bytes do not.
 | `@e4a/pg-wasm` 0.8.0 | the same | the same | also ahead of its window |
 | `@e4a/pg-wasm` 0.7.1 | the same | the same | the first release that opens format 3; also ahead of its window |
 | `@e4a/pg-wasm` 0.6.16 | every format-2 case | every format-3 case | both unsealers; the `pg-wasm` rows are the readers that cover memory mode |
-| `@e4a/pg-js` 2.7.0 | the format-2 `stream*` cases, and the format-3 stream cases that must open | the format-3 stream case with an unknown critical extension, by name | through `PostGuard#open`, the path consumers use; the first `pg-js` release that opens format 3 |
+| `@e4a/pg-js` 3.0.0 | the format-2 `stream*` cases, and the format-3 stream cases that must open | the format-3 stream case with an unknown critical extension, by name | through `PostGuard#open`, the path consumers use; on `@e4a/pg-wasm` 0.9 |
+| `@e4a/pg-js` 2.7.0 | the same | the same | the first `pg-js` release that opens format 3; on `@e4a/pg-wasm` 0.7.1 |
 | `@e4a/pg-js` 1.11.0 | the format-2 `stream*` cases | the format-3 stream cases | same, one major back; still on `@e4a/pg-wasm` 0.6 |
 
 Two things about that table are worth knowing before reading a green run.

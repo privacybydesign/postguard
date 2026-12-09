@@ -51,6 +51,10 @@ export function readers() {
     { ...pgWasmReader({ version: '0.7.1', specifier: 'pg-wasm-0-7-1' }), wireVersions: [2, 3] },
     pgWasmReader({ version: '0.6.16', specifier: 'pg-wasm-0-6-16' }),
     {
+      ...pgJsReader({ version: '3.0.0', specifier: 'pg-js-3-0-0', surfacesUnsealResult: true }),
+      wireVersions: [2, 3],
+    },
+    {
       ...pgJsReader({ version: '2.7.0', specifier: 'pg-js-2-7-0', surfacesUnsealResult: true }),
       wireVersions: [2, 3],
     },

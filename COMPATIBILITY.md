@@ -101,10 +101,10 @@ format and envelope tier, tested in both directions.
 The window is the set of published SDK versions kept working against the
 current server and the current wire format.
 
-- `@e4a/pg-js` (npm): the last two majors, so `1.x` leaves the window when
-  `3.0.0` ships. The calendar rule below sets the floor either way: `2.0.0`
-  published 2026-06-02, so `1.x` stays in the window until 2027-06-02 at the
-  earliest. The Outlook add-in's v1 → v2 migration, which retirement also used
+- `@e4a/pg-js` (npm): the last two majors. `3.0.0` shipped 2026-12-09, so
+  those are 3.x and 2.x. `1.x` is no longer one of them and stays under the
+  calendar rule below: `2.0.0` published 2026-06-02, so `1.x` stays in the
+  window until 2027-06-02 at the earliest. The Outlook add-in's v1 → v2 migration, which retirement also used
   to wait on, **has landed**: the add-in lives at `apps/outlook-addon` in
   [postguard-js] on `@e4a/pg-js": "workspace:*"` (2.x) and released as
   `outlook-addin-v1.0.0`. [postguard-outlook-addon#125] is closed and stayed in
@@ -141,7 +141,7 @@ in either direction.
 # <registry> <package> <versions...>
 crates.io pg-core 0.9.0 0.8.0 0.7.1 0.6.16 0.5.10
 npm @e4a/pg-wasm 0.9.0 0.8.0 0.7.1 0.6.16
-npm @e4a/pg-js 2.7.0 1.11.0
+npm @e4a/pg-js 3.0.0 2.7.0 1.11.0
 ```
 
 Checked against the registries on 2026-12-09. A producer publishing a new
@@ -159,13 +159,14 @@ Some rows need a word:
   at the earliest.
 - `pg-core` 0.6 is pinned at 0.6.16. There is no 0.6.17: the release prepared
   under that number went out as 0.7.0.
-- `@e4a/pg-wasm` 0.9.0 and 0.8.0 are listed ahead of their window. No
-  supported `pg-js` resolves either yet ([postguard-js#301]): 2.7.0 depends on
-  `^0.7.1` and 1.11.0 on `^0.6.1`. They are here so that the format-3
-  containers HEAD seals stay held to the newest published JavaScript readers.
-- `@e4a/pg-wasm` 0.7.1 is in the window proper since `pg-js` 2.7.0
-  (2026-12-09), which resolves it and is the first `pg-js` release that opens
-  container format 3. `pg-js` 1.x still depends on `^0.6.1` and does not.
+- `@e4a/pg-wasm` 0.9.0 and 0.7.1 are in the window proper since 2026-12-09:
+  `pg-js` 3.0.0 resolves 0.9.0 and `pg-js` 2.7.0 resolves 0.7.1. 2.7.0 is the
+  first `pg-js` release that opens container format 3. `pg-js` 1.x still
+  depends on `^0.6.1` and does not open it ([postguard-js#301]).
+- `@e4a/pg-wasm` 0.8.0 is resolved by no `pg-js` and will not be: 2.7.0
+  depends on `^0.7.1`, and 3.0.0 went straight to `^0.9.0`. It was listed ahead
+  of its window on 2026-12-08 and stays listed, because a line leaves the list
+  only through the deprecation process below.
 
 0.7.0 is on neither row. It is not the highest patch of its line, and it
 opens format 3 in memory mode only.
