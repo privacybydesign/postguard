@@ -39,7 +39,8 @@ import { pgWasmReader } from './readers/pg-wasm.mjs';
  * (`expectation.mjs`): open the cases in these formats, refuse every other one
  * with a version error. An entry that does not set it opens format 2 alone,
  * which is every release up to 0.6. `@e4a/pg-wasm` opens format 3 as well from
- * 0.7.1 on (0.7.0 opens it in memory mode only and is not listed).
+ * 0.7.1 on (0.7.0 opens it in memory mode only and is not listed), and
+ * `@e4a/pg-js` from 2.7.0 on, the first release on that `@e4a/pg-wasm`.
  *
  * @returns {object[]}
  */
@@ -49,7 +50,10 @@ export function readers() {
     { ...pgWasmReader({ version: '0.8.0', specifier: 'pg-wasm-0-8-0' }), wireVersions: [2, 3] },
     { ...pgWasmReader({ version: '0.7.1', specifier: 'pg-wasm-0-7-1' }), wireVersions: [2, 3] },
     pgWasmReader({ version: '0.6.16', specifier: 'pg-wasm-0-6-16' }),
-    pgJsReader({ version: '2.6.0', specifier: 'pg-js-2-6-0', surfacesUnsealResult: true }),
+    {
+      ...pgJsReader({ version: '2.7.0', specifier: 'pg-js-2-7-0', surfacesUnsealResult: true }),
+      wireVersions: [2, 3],
+    },
     pgJsReader({ version: '1.11.0', specifier: 'pg-js-1-11-0', surfacesUnsealResult: false }),
   ].map((reader) => ({ wireVersions: [WIRE_VERSION], ...reader }));
 }
@@ -63,7 +67,7 @@ export function readers() {
  * makes the gate run one package or version while labelling every message with
  * another, which is a support window that is quietly wrong rather than a red
  * run. Both halves are returned because either one alone leaves the other open:
- * `npm:@e4a/pg-wasm@2.6.0` under a `pg-js-2-6-0` alias has the version the
+ * `npm:@e4a/pg-wasm@2.7.0` under a `pg-js-2-7-0` alias has the version the
  * entry declares and not the package. `test/manifest.test.mjs` compares them.
  *
  * Read off disk rather than imported: neither published package lists

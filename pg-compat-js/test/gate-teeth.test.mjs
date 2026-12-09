@@ -127,7 +127,9 @@ test('a newer format refused with another error is reported', async () => {
     },
     async (dir) => {
       const kase = findCase(await readManifest(dir), 'format3-stream');
-      for (const reader of [WASM_READER, '@e4a/pg-js@2.6.0']) {
+      // 1.11.0 is the pg-js reader that still refuses format 3; 2.x opens it
+      // from 2.7.0 on.
+      for (const reader of [WASM_READER, '@e4a/pg-js@1.11.0']) {
         const failures = runRefusalCase(dir, reader, kase);
         assert.equal(failures.length, 2, `${reader}, one per recipient: ${JSON.stringify(failures)}`);
         assert.ok(

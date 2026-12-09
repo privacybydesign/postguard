@@ -141,7 +141,7 @@ in either direction.
 # <registry> <package> <versions...>
 crates.io pg-core 0.9.0 0.8.0 0.7.1 0.6.16 0.5.10
 npm @e4a/pg-wasm 0.9.0 0.8.0 0.7.1 0.6.16
-npm @e4a/pg-js 2.6.0 1.11.0
+npm @e4a/pg-js 2.7.0 1.11.0
 ```
 
 Checked against the registries on 2026-12-09. A producer publishing a new
@@ -159,12 +159,13 @@ Some rows need a word:
   at the earliest.
 - `pg-core` 0.6 is pinned at 0.6.16. There is no 0.6.17: the release prepared
   under that number went out as 0.7.0.
-- `@e4a/pg-wasm` 0.9.0, 0.8.0 and 0.7.1 are listed ahead of their window. No
-  supported `pg-js` resolves any of them yet ([postguard-js#301]), since both
-  `pg-js` lines depend on `^0.6`. They are here because they are the only
-  published JavaScript readers that open container format 3, and without
-  them nothing holds the format-3 containers HEAD seals to a published
-  JavaScript reader.
+- `@e4a/pg-wasm` 0.9.0 and 0.8.0 are listed ahead of their window. No
+  supported `pg-js` resolves either yet ([postguard-js#301]): 2.7.0 depends on
+  `^0.7.1` and 1.11.0 on `^0.6.1`. They are here so that the format-3
+  containers HEAD seals stay held to the newest published JavaScript readers.
+- `@e4a/pg-wasm` 0.7.1 is in the window proper since `pg-js` 2.7.0
+  (2026-12-09), which resolves it and is the first `pg-js` release that opens
+  container format 3. `pg-js` 1.x still depends on `^0.6.1` and does not.
 
 0.7.0 is on neither row. It is not the highest patch of its line, and it
 opens format 3 in memory mode only.
