@@ -21,7 +21,7 @@ import { runCase, runRefusalCase } from '../src/run-case.mjs';
 const WASM_READER = '@e4a/pg-wasm@0.6.16';
 
 /** The newest reader that opens container format 3, for the manifest's `refusal`. */
-const WASM_READER_FORMAT_3 = '@e4a/pg-wasm@0.8.0';
+const WASM_READER_FORMAT_3 = '@e4a/pg-wasm@0.9.0';
 
 /** A throwaway copy of the sample set, for `damage` to break. */
 async function withDamagedSet(damage, body) {

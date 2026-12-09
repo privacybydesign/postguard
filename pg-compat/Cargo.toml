@@ -15,6 +15,7 @@ publish = false
 # The support window (#252): one renamed entry per published pg-core release
 # that must keep reading what HEAD seals. Adding a version is this line plus one
 # `reader!` invocation in src/lib.rs.
+pg-core-0-9-0 = { package = "pg-core", version = "=0.9.0", features = ["stream"] }
 pg-core-0-8-0 = { package = "pg-core", version = "=0.8.0", features = ["stream"] }
 pg-core-0-7-1 = { package = "pg-core", version = "=0.7.1", features = ["stream"] }
 pg-core-0-6-16 = { package = "pg-core", version = "=0.6.16", features = ["stream"] }

@@ -799,6 +799,7 @@ macro_rules! reader {
     };
 }
 
+reader!(v0_9_0, pg_core_0_9_0, "0.9.0", [VERSION_2, VERSION_3]);
 reader!(v0_8_0, pg_core_0_8_0, "0.8.0", [VERSION_2, VERSION_3]);
 reader!(v0_7_1, pg_core_0_7_1, "0.7.1", [VERSION_2, VERSION_3]);
 reader!(v0_6_16, pg_core_0_6_16, "0.6.16", [VERSION_V3]);
@@ -807,6 +808,12 @@ reader!(v0_5_10, pg_core_0_5_10, "0.5.10", [VERSION_V3]);
 /// Every published reader in the support window.
 pub fn readers() -> Vec<Reader> {
     vec![
+        Reader {
+            version: v0_9_0::VERSION,
+            wire_versions: v0_9_0::WIRE_VERSIONS,
+            verify_case: v0_9_0::verify_case,
+            verify_refusal: v0_9_0::verify_refusal,
+        },
         Reader {
             version: v0_8_0::VERSION,
             wire_versions: v0_8_0::WIRE_VERSIONS,

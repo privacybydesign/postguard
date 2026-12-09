@@ -84,8 +84,8 @@ The list of published readers is the support window declared in [#252]; the
 manifest here and that document are meant to be the same list. Adding one is two
 lines:
 
-1. `pg-compat/Cargo.toml`: `pg-core-0-9-0 = { package = "pg-core", version = "=0.9.0", features = ["stream"] }`
-2. `pg-compat/src/lib.rs`: `reader!(v0_9_0, pg_core_0_9_0, "0.9.0", [VERSION_2, VERSION_3]);`
+1. `pg-compat/Cargo.toml`: `pg-core-0-10-0 = { package = "pg-core", version = "=0.10.0", features = ["stream"] }`
+2. `pg-compat/src/lib.rs`: `reader!(v0_10_0, pg_core_0_10_0, "0.10.0", [VERSION_2, VERSION_3]);`
    plus an entry in `readers()`.
 
 The last argument of `reader!` names the constants in that release's `consts`
