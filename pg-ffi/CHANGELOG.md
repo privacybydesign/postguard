@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13](https://github.com/privacybydesign/postguard/compare/pg-ffi-v0.1.12...pg-ffi-v0.1.13) - 2026-12-09
+
+### Other
+
+- *(deps)* move to rand 0.10, with ibe 0.4 and ibs 0.5 ([#550](https://github.com/privacybydesign/postguard/pull/550))
+
 ## [0.1.12](https://github.com/privacybydesign/postguard/compare/pg-ffi-v0.1.11...pg-ffi-v0.1.12) - 2026-12-08
 
 ### Other
