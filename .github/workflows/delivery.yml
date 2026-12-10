@@ -235,7 +235,7 @@ jobs:
       - name: Resolve image reference
         id: ref
         run: |
-          DIGEST=$(ls /tmp/digests | head -1)
+          for digest in /tmp/digests/*; do DIGEST=${digest##*/}; break; done
           echo "image=ghcr.io/${{ github.repository }}@sha256:${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -293,9 +293,10 @@ jobs:
       - name: Create and push manifest
         working-directory: /tmp/digests
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+          args=()
+          while IFS= read -r tag; do args+=(-t "$tag"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          for digest in *; do args+=("ghcr.io/${{ github.repository }}@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
 
   build-cryptify:
     name: Build cryptify (${{ matrix.name }})
@@ -368,7 +369,7 @@ jobs:
       - name: Resolve image reference
         id: ref
         run: |
-          DIGEST=$(ls /tmp/digests | head -1)
+          for digest in /tmp/digests/*; do DIGEST=${digest##*/}; break; done
           echo "image=${{ env.CRYPTIFY_IMAGE }}@sha256:${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -427,9 +428,10 @@ jobs:
       - name: Create and push manifest
         working-directory: /tmp/digests
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.CRYPTIFY_IMAGE }}@sha256:%s ' *)
+          args=()
+          while IFS= read -r tag; do args+=(-t "$tag"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          for digest in *; do args+=("${{ env.CRYPTIFY_IMAGE }}@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
 
   build-ffi:
     name: Build pg-ffi (${{ matrix.name }})
