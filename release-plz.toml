@@ -16,7 +16,7 @@ semver_check = false
 # of release-plz-pr (`scripts/release-pr-hold.sh settle`) marks it ready, and
 # only after release-plz wrote it from a `main` that did not move meanwhile
 # (#441). Opened ready, a new release PR would be mergeable in the seconds
-# before that step, and for a whole run if the job were cancelled there.
+# before that step, and until the next push if the job stopped there.
 pr_draft = true
 
 # pg-core: publish to crates.io

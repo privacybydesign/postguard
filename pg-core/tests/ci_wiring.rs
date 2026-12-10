@@ -1393,12 +1393,14 @@ fn assert_calls_the_hold_script(step: &str, command: &str) {
 /// The release PR is a draft whenever its content may be behind `main`
 /// (#441).
 ///
-/// release-plz writes the release PR about six minutes after the push it
-/// computed it from, and that time cannot be shortened (#436). A release PR
-/// merged in between ships commits its changelog does not list (#411, #412,
-/// #426). `scripts/changelog-coverage-report.sh` finds that after the tag is
-/// cut; this is what prevents it. A draft cannot be merged, so three things
-/// have to stay true, and each fails silently if it stops:
+/// release-plz rewrites the release PR some time after the push it computed
+/// it from: about six minutes when #436 measured it, well under one since
+/// 2026-09-10. A release PR merged in between ships commits its changelog
+/// does not list (#411, #412, #426), and merging a change and then the
+/// release PR straight after it is all that takes.
+/// `scripts/changelog-coverage-report.sh` finds that after the tag is cut;
+/// this is what prevents it. A draft cannot be merged, so three things have
+/// to stay true, and each fails silently if it stops:
 ///
 /// - `release-pr-hold` converts the PR to a draft on every push to `main`,
 ///   without waiting for another job first. Behind a `needs:` it would still
@@ -1408,7 +1410,7 @@ fn assert_calls_the_hold_script(step: &str, command: &str) {
 ///   failed to rewrite.
 /// - release-plz opens a new release PR as a draft. Opened ready, it would be
 ///   mergeable until the settle step ran, and that step does not run when
-///   the job is cancelled for a newer push.
+///   the job stops before it.
 ///
 /// What the script does with `main`'s head, and with a failing `gh`, is
 /// pinned by its own suite and not read here.

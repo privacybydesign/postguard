@@ -115,12 +115,17 @@ jobs:
         run: scripts/changelog-coverage-report.sh
 
   # Converts the open release PR to a draft as soon as `main` moves (#441).
-  # release-plz-pr below needs about six minutes to rewrite that PR (#436),
-  # and a release PR merged in that time ships commits its changelog does not
-  # list (#411, #412, #426). A draft cannot be merged by anyone, admin merge
+  # release-plz-pr below rewrites that PR well under a minute later, and a
+  # release PR merged in between ships commits its changelog does not list
+  # (#411, #412, #426): merging a change and then the release PR straight
+  # after it is all it takes. A draft cannot be merged by anyone, admin merge
   # included. No `needs:`, on purpose: this job races a person with a merge
   # button, so it must not wait for the release job first. release-plz-pr
   # marks the PR ready again once it has rewritten it.
+  #
+  # The window was five to nine minutes when #436 measured it. It no longer
+  # is: the release-plz-pr job took 9 to 39 seconds in all 67 runs on `main`
+  # from 2026-09-10 to 2026-12-10.
   release-pr-hold:
     name: Hold the release PR
     if: github.ref == 'refs/heads/main'
@@ -171,10 +176,11 @@ jobs:
       pull-requests: write
     concurrency:
       group: release-plz-${{ github.ref }}
-      # A newer push makes what this run would write stale, so the run stops
-      # for it instead of finishing first: the release PR is a draft until the
-      # newest run settles it, and queueing doubles that wait (#436, #441).
-      cancel-in-progress: true
+      # Not cancelled for a newer push. The job takes well under a minute, so
+      # waiting for it costs little, and stopping release-plz between its push
+      # and its pull request would leave a branch behind. A run that finishes
+      # after `main` moved leaves the PR a draft (the settle step below).
+      cancel-in-progress: false
     steps:
       # The release PR is opened as the org's release App when its two secrets
       # exist, and as GITHUB_TOKEN otherwise. Two things depend on the App:
@@ -215,11 +221,6 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
-          # This step's run time is how long the release PR stays a draft.
-          # Nearly all of it is `cargo package` verification builds, and
-          # nothing reads their debug info (#436 measured 11% off the wall
-          # time).
-          CARGO_PROFILE_DEV_DEBUG: none
       # The only step that makes a release PR mergeable (#441): the PR is born
       # a draft (`pr_draft` in release-plz.toml) and release-pr-hold above
       # converts it back on every push. It runs only after release-plz wrote
