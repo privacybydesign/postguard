@@ -1,13 +1,4 @@
 name: Delivery
-#
-# Pipeline overview
-# =================
-#
-# Release-plz and Docker delivery are combined in one workflow because
-# GITHUB_TOKEN-created tags do not trigger new workflow runs. This means a
-# versioned Docker image must be built in the same run that release-plz
-# creates the release, using its job outputs to pass the version through.
-#
 
 on:
   push:
@@ -15,10 +6,6 @@ on:
       - main
   pull_request:
 
-# The cryptify image keeps the name the cryptify repo publishes today, so no
-# deployment has to be repointed. Changing this one line is the whole cost of
-# publishing under a different name instead.
-# The default for every job; a job that needs more says so itself.
 permissions:
   contents: read
 
@@ -26,10 +13,6 @@ env:
   CRYPTIFY_IMAGE: ghcr.io/${{ github.repository_owner }}/cryptify
 
 jobs:
-
-  # ---------------------------------------------------------------------------
-  # Release-plz: tag, publish crates, create GitHub releases
-  # ---------------------------------------------------------------------------
 
   release-plz-release:
     name: Release-plz release
@@ -78,17 +61,6 @@ jobs:
           CRYPTIFY_VERSION=$(echo "$RELEASES" | jq -r '.[] | select(.package_name == "cryptify") | .version // empty')
           echo "cryptify_version=$CRYPTIFY_VERSION" >> "$GITHUB_OUTPUT"
 
-  # Compares each newly-cut tag's changelog entry against the commits the tag
-  # actually contains (#411, #412): release-plz computes a release PR's
-  # changelog hunk when the PR is opened, so a commit that lands on `main`
-  # while it is still open ships inside the release but never reaches the
-  # entry, and the normal path can never add it after the fact. Deliberately
-  # its own job rather than a step inside release-plz-release, so a coverage
-  # failure is never confusable with a release failure -- finalize-docker and
-  # finalize-cryptify key off release-plz-release's result alone (both
-  # `if: always() && needs.build*.result == 'success'`), so this job cannot
-  # block the image publish even when it fails. The release still ships;
-  # only the record is corrected.
   changelog-coverage:
     name: Changelog coverage
     needs: release-plz-release
@@ -101,10 +73,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The coverage checker below walks a commit range and reads a
-          # changelog at a tag, so it needs full history and tags, not just
-          # the commit that triggered this run -- the default shallow
-          # checkout makes it report exit 2 (undetermined) on everything.
           fetch-depth: 0
           persist-credentials: false
       - name: Check each newly-cut tag's changelog coverage
@@ -114,18 +82,6 @@ jobs:
           RELEASES: ${{ needs.release-plz-release.outputs.releases }}
         run: scripts/changelog-coverage-report.sh
 
-  # Converts the open release PR to a draft as soon as `main` moves (#441).
-  # release-plz-pr below rewrites that PR well under a minute later, and a
-  # release PR merged in between ships commits its changelog does not list
-  # (#411, #412, #426): merging a change and then the release PR straight
-  # after it is all it takes. A draft cannot be merged by anyone, admin merge
-  # included. No `needs:`, on purpose: this job races a person with a merge
-  # button, so it must not wait for the release job first. release-plz-pr
-  # marks the PR ready again once it has rewritten it.
-  #
-  # The window was five to nine minutes when #436 measured it. It no longer
-  # is: the release-plz-pr job took 9 to 39 seconds in all 67 runs on `main`
-  # from 2026-09-10 to 2026-12-10.
   release-pr-hold:
     name: Hold the release PR
     if: github.ref == 'refs/heads/main'
@@ -134,11 +90,6 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # The App that opens the release PR also converts it, with the same
-      # fallback as release-plz-pr and for the same reason (see there). One
-      # identity for every write to that PR also means dobby sees one sender:
-      # it leaves the PRs this App opens alone, and a `ready_for_review` sent
-      # by anyone else would start a review on every push to `main`.
       - name: Check for the release App
         id: app
         env:
@@ -155,8 +106,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Only the script: every second here is a second the stale release
-          # PR can still be merged.
           sparse-checkout: scripts
           persist-credentials: false
       - name: Convert the open release PR to a draft
@@ -165,7 +114,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: scripts/release-pr-hold.sh hold
 
-  # Create a PR with the new versions and changelog, preparing the next release.
   release-plz-pr:
     name: Release-plz PR
     needs: release-plz-release
@@ -176,18 +124,8 @@ jobs:
       pull-requests: write
     concurrency:
       group: release-plz-${{ github.ref }}
-      # Not cancelled for a newer push. The job takes well under a minute, so
-      # waiting for it costs little, and stopping release-plz between its push
-      # and its pull request would leave a branch behind. A run that finishes
-      # after `main` moved leaves the PR a draft (the settle step below).
       cancel-in-progress: false
     steps:
-      # The release PR is opened as the org's release App when its two secrets
-      # exist, and as GITHUB_TOKEN otherwise. Two things depend on the App:
-      # privacybydesign does not let GITHUB_TOKEN open a pull request at all,
-      # and a pull request GITHUB_TOKEN did open starts no workflows, so it
-      # would arrive with every required check absent (#334). Secrets cannot
-      # be read in an `if:`, hence the step that turns one into an output.
       - name: Check for the release App
         id: app
         env:
@@ -221,23 +159,12 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
-      # The only step that makes a release PR mergeable (#441): the PR is born
-      # a draft (`pr_draft` in release-plz.toml) and release-pr-hold above
-      # converts it back on every push. It runs only after release-plz wrote
-      # the PR, so no `if:` here: a PR release-plz failed to rewrite stays a
-      # draft. And it marks the PR ready only when `main` is still at the
-      # commit this run started from.
       - name: Mark the release PR ready, unless main moved
         env:
           GH_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: scripts/release-pr-hold.sh settle
 
-  # ---------------------------------------------------------------------------
-  # Docker: build, scan, and publish multi-arch image for pg-pkg
-  # ---------------------------------------------------------------------------
-
-  # Build each platform on its native runner and push by digest (no tag yet).
   build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
@@ -277,14 +204,6 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=build-${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=build-${{ matrix.name }}
-          # The `runtime` stage is exempt from the cache on purpose (#394).
-          # Its `apt-get update && upgrade` layer is reused until the Dockerfile
-          # text changes, so with it cached the image's package versions are
-          # frozen at whenever that layer was first built — and the scan below
-          # then reports the truth about a layer of unknown age. That is how a
-          # 2026-09-01 build shipped a package a security update had already
-          # fixed. Re-running apt on a slim image costs seconds; the cargo-chef
-          # stages, which are what this cache is for, stay cached.
           no-cache-filters: runtime
       - name: Export digest
         run: |
@@ -299,7 +218,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Security scan the amd64 image.
   scan-docker:
     name: Scan Docker image
     needs: build
@@ -317,7 +235,6 @@ jobs:
       - name: Resolve image reference
         id: ref
         run: |
-          # shellcheck disable=SC2012 # the names are sha256 hex digests
           DIGEST=$(ls /tmp/digests | head -1)
           echo "image=ghcr.io/${{ github.repository }}@sha256:${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
@@ -341,17 +258,9 @@ jobs:
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
 
-  # Merge platform digests into a single multi-platform manifest and apply tags.
-  # - push to main (no release)  → ghcr.io/.../postguard:edge
-  # - push to main (release)     → ghcr.io/.../postguard:edge + postguard:0.3.1
-  # - pull request               → ghcr.io/.../postguard:pr-123
   finalize-docker:
     name: Finalize Docker manifest
     needs: [build, scan-docker, release-plz-release]
-    # always(): release-plz-release is skipped on a pull request, and a
-    # skipped need would otherwise skip this job too. That makes every
-    # gate explicit: without the scan's result here, a failed scan still
-    # publishes the manifest (#462).
     if: always() && needs.build.result == 'success' && needs.scan-docker.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -384,29 +293,9 @@ jobs:
       - name: Create and push manifest
         working-directory: /tmp/digests
         run: |
-          # Both substitutions are argument lists and have to word-split: the
-          # first is `-t <tag>` pairs, the second one image reference per digest.
-          # shellcheck disable=SC2046
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
-
-  # ---------------------------------------------------------------------------
-  # Docker: build, scan, and publish multi-arch image for cryptify
-  #
-  # Mirrors the pg-pkg jobs above rather than sharing them: the two images have
-  # different Dockerfiles, different names and independent version outputs, and
-  # a matrix over both would have to carry all three as matrix values, which
-  # buys less than it costs in readability.
-  #
-  # IMAGE NAME: this publishes to the SAME name the cryptify repo publishes to
-  # today, so nothing that pulls the image has to change. That required granting
-  # this repository push access to the existing `cryptify` GHCR package
-  # (package settings -> Manage Actions access -> add privacybydesign/postguard
-  # with the Write role), done 2026-08-07 (postguard#293). The alternative,
-  # publishing under a new name, would have moved the problem to every
-  # deployment that pulls it.
-  # ---------------------------------------------------------------------------
 
   build-cryptify:
     name: Build cryptify (${{ matrix.name }})
@@ -441,8 +330,6 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          # Repo root, not cryptify/: the crate is a workspace member and cannot
-          # be planned or built without the root manifest and its siblings.
           context: .
           file: cryptify/Dockerfile
           platforms: ${{ matrix.platform }}
@@ -450,7 +337,6 @@ jobs:
           outputs: type=image,name=${{ env.CRYPTIFY_IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=cryptify-${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=cryptify-${{ matrix.name }}
-          # See the same exemption on the pg-pkg build above (#394).
           no-cache-filters: runtime
       - name: Export digest
         run: |
@@ -482,7 +368,6 @@ jobs:
       - name: Resolve image reference
         id: ref
         run: |
-          # shellcheck disable=SC2012 # the names are sha256 hex digests
           DIGEST=$(ls /tmp/digests | head -1)
           echo "image=${{ env.CRYPTIFY_IMAGE }}@sha256:${DIGEST}" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
@@ -510,10 +395,6 @@ jobs:
   finalize-cryptify:
     name: Finalize cryptify manifest
     needs: [build-cryptify, scan-cryptify, release-plz-release]
-    # always(): release-plz-release is skipped on a pull request, and a
-    # skipped need would otherwise skip this job too. That makes every
-    # gate explicit: without the scan's result here, a failed scan still
-    # publishes the manifest (#462).
     if: always() && needs.build-cryptify.result == 'success' && needs.scan-cryptify.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -546,27 +427,9 @@ jobs:
       - name: Create and push manifest
         working-directory: /tmp/digests
         run: |
-          # Both substitutions are argument lists and have to word-split: the
-          # first is `-t <tag>` pairs, the second one image reference per digest.
-          # shellcheck disable=SC2046
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf '${{ env.CRYPTIFY_IMAGE }}@sha256:%s ' *)
-
-  # ---------------------------------------------------------------------------
-  # pg-ffi and the .NET SDK (#256)
-  #
-  # E4A.PostGuard ships the pg-ffi native library for five platforms. All five
-  # are built here, from the commit this run is on, and handed to `dotnet pack`
-  # as workflow artifacts: the package cannot contain a library from any other
-  # commit, and there is no release tag to look up and no pin to keep current.
-  # Before the fold the SDK downloaded a pinned pg-ffi release, and shipped a
-  # pg-core eight patch releases behind `main` without anything noticing.
-  #
-  # The build and the pack run on pull requests too, so the fan-in is exercised
-  # before the release that depends on it. Only the two upload jobs at the end
-  # wait for release-plz.
-  # ---------------------------------------------------------------------------
 
   build-ffi:
     name: Build pg-ffi (${{ matrix.name }})
@@ -611,8 +474,6 @@ jobs:
           rustup default stable
       - name: Build pg-ffi
         run: cargo build --release --locked --target ${{ matrix.target }} -p pg-ffi
-      # The artifact name is the .NET runtime identifier, which is also the
-      # directory pack-dotnet puts the library in.
       - name: Upload the native library
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -621,8 +482,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Pack E4A.PostGuard around the five libraries above. The version is
-  # pg-core's, read by the csproj from pg-core/Cargo.toml.
   pack-dotnet:
     name: Pack E4A.PostGuard
     needs: build-ffi
@@ -639,8 +498,6 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      # No merge-multiple: each artifact lands in a directory of its own name,
-      # pg-ffi-<rid>/, because the two Linux libraries share a file name.
       - name: Download the native libraries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -655,8 +512,6 @@ jobs:
           done
       - name: Pack
         run: dotnet pack pg-dotnet/src/E4A.PostGuard.csproj --configuration Release --output "$RUNNER_TEMP/nupkg"
-      # A missing platform packs without complaint and fails in the consumer's
-      # process with DllNotFoundException, so the package is opened and checked.
       - name: Check the package carries all five libraries
         shell: bash
         run: scripts/nupkg-check.sh "$RUNNER_TEMP/nupkg"
@@ -668,8 +523,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Attach the native libraries to the pg-ffi GitHub release, in the archive
-  # names and layout the releases have always had.
   release-ffi:
     name: Attach pg-ffi to its release
     needs: [release-plz-release, build-ffi]
@@ -697,13 +550,6 @@ jobs:
           (cd pg-ffi-win-x64 && zip -q ../pg-ffi-win-x64.zip ./*)
           gh release upload "$TAG" pg-ffi-*.tar.gz pg-ffi-win-x64.zip --clobber
 
-  # E4A.PostGuard is published on every pg-core release, at pg-core's version,
-  # like pg-wasm below. The package is the one pack-dotnet built in this run.
-  #
-  # `environment: nuget` is part of the trusted-publishing policy on nuget.org.
-  # A policy naming only this workflow file would let any job in it with
-  # `id-token: write` mint a publish key, and this file also publishes crates
-  # and pg-wasm. NUGET_USER is a secret of that environment.
   publish-dotnet:
     name: Publish E4A.PostGuard to NuGet
     needs: [release-plz-release, pack-dotnet]
@@ -726,9 +572,6 @@ jobs:
         with:
           name: nuget-package
           path: ${{ runner.temp }}/nupkg
-      # The csproj read its version from pg-core/Cargo.toml and release-plz
-      # read the same file; this is the check that they agree before anything
-      # irreversible happens.
       - name: Check the package is at the released pg-core version
         shell: bash
         env:
@@ -748,14 +591,6 @@ jobs:
           dotnet nuget push "$RUNNER_TEMP"/nupkg/*.nupkg --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json --skip-duplicate
 
-  # ---------------------------------------------------------------------------
-  # npm: publish pg-wasm to npmjs
-  # ---------------------------------------------------------------------------
-
-  # pg-wasm is excluded from the workspace because pg-core's "web" feature
-  # uses compile_error! on non-wasm32 targets, making cargo package fail.
-  # pg-wasm's npm version is kept in sync with pg-core: when pg-core is
-  # released, pg-wasm is published at the same version.
   publish-wasm:
     name: Publish pg-wasm to npm
     needs: release-plz-release
@@ -788,12 +623,9 @@ jobs:
       - name: Assemble package
         working-directory: pg-wasm/pkg
         run: |
-          # Clean up wasm-pack generated files from subdirectories
           rm -f bundler/package.json bundler/.gitignore bundler/README.md
           rm -f web/package.json web/.gitignore web/README.md
 
-          # The manifest and README are committed in pg-wasm/ and copied in
-          # verbatim; nothing here writes JSON by hand.
           cp ../package.json package.json
           cp ../README.md README.md
 
@@ -806,13 +638,6 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      # No token: npm exchanges this job's OIDC identity (`id-token: write`
-      # above) for a short-lived publish credential, against the trusted
-      # publisher configured on npmjs.com for `@e4a/pg-wasm` (repository
-      # privacybydesign/postguard, workflow delivery.yml, no environment).
-      # Renaming this file or giving this job an environment breaks that match.
-      # Trusted publishing needs npm 11.5.1 or newer; an older npm would fall
-      # through to ENEEDAUTH, which says nothing about why.
       - name: Set version and publish
         working-directory: pg-wasm/pkg
         run: |
