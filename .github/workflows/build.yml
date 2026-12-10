@@ -640,3 +640,7 @@ jobs:
       - name: Test the path filter
         shell: bash
         run: scripts/changed-paths-test.sh
+
+      - name: Test the release-PR hold script
+        shell: bash
+        run: scripts/release-pr-hold-test.sh

@@ -114,6 +114,52 @@ jobs:
           RELEASES: ${{ needs.release-plz-release.outputs.releases }}
         run: scripts/changelog-coverage-report.sh
 
+  # Converts the open release PR to a draft as soon as `main` moves (#441).
+  # release-plz-pr below needs about six minutes to rewrite that PR (#436),
+  # and a release PR merged in that time ships commits its changelog does not
+  # list (#411, #412, #426). A draft cannot be merged by anyone, admin merge
+  # included. No `needs:`, on purpose: this job races a person with a merge
+  # button, so it must not wait for the release job first. release-plz-pr
+  # marks the PR ready again once it has rewritten it.
+  release-pr-hold:
+    name: Hold the release PR
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The App that opens the release PR also converts it, with the same
+      # fallback as release-plz-pr and for the same reason (see there). One
+      # identity for every write to that PR also means dobby sees one sender:
+      # it leaves the PRs this App opens alone, and a `ready_for_review` sent
+      # by anyone else would start a review on every push to `main`.
+      - name: Check for the release App
+        id: app
+        env:
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+        run: echo "enabled=$([ -n "$APP_ID" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Create the release App token
+        id: token
+        if: steps.app.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the script: every second here is a second the stale release
+          # PR can still be merged.
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Convert the open release PR to a draft
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-pr-hold.sh hold
+
   # Create a PR with the new versions and changelog, preparing the next release.
   release-plz-pr:
     name: Release-plz PR
@@ -125,7 +171,10 @@ jobs:
       pull-requests: write
     concurrency:
       group: release-plz-${{ github.ref }}
-      cancel-in-progress: false
+      # A newer push makes what this run would write stale, so the run stops
+      # for it instead of finishing first: the release PR is a draft until the
+      # newest run settles it, and queueing doubles that wait (#436, #441).
+      cancel-in-progress: true
     steps:
       # The release PR is opened as the org's release App when its two secrets
       # exist, and as GITHUB_TOKEN otherwise. Two things depend on the App:
@@ -166,6 +215,22 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
+          # This step's run time is how long the release PR stays a draft.
+          # Nearly all of it is `cargo package` verification builds, and
+          # nothing reads their debug info (#436 measured 11% off the wall
+          # time).
+          CARGO_PROFILE_DEV_DEBUG: none
+      # The only step that makes a release PR mergeable (#441): the PR is born
+      # a draft (`pr_draft` in release-plz.toml) and release-pr-hold above
+      # converts it back on every push. It runs only after release-plz wrote
+      # the PR, so no `if:` here: a PR release-plz failed to rewrite stays a
+      # draft. And it marks the PR ready only when `main` is still at the
+      # commit this run started from.
+      - name: Mark the release PR ready, unless main moved
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-pr-hold.sh settle
 
   # ---------------------------------------------------------------------------
   # Docker: build, scan, and publish multi-arch image for pg-pkg
