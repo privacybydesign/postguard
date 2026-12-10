@@ -220,6 +220,22 @@ const MAP_BUDGET_TEST_COMMAND: &str = "scripts/map-budget-test.sh";
 /// [`the_changed_paths_scripts_self_test_runs_in_ci`].
 const CHANGED_PATHS_TEST_COMMAND: &str = "scripts/changed-paths-test.sh";
 
+/// The two calls `delivery.yml` makes into `scripts/release-pr-hold.sh`
+/// (#441): `hold` converts the open release PR to a draft the moment `main`
+/// moves, `settle` marks it ready once release-plz has rewritten it. See
+/// [`the_release_pr_is_a_draft_until_release_plz_has_rewritten_it`].
+const RELEASE_PR_HOLD_COMMAND: &str = "scripts/release-pr-hold.sh hold";
+const RELEASE_PR_SETTLE_COMMAND: &str = "scripts/release-pr-hold.sh settle";
+
+/// The hold script's own regression suite. `build.yml`'s `ruleset-drift` job
+/// must run it -- see [`the_release_pr_hold_scripts_self_test_runs_in_ci`].
+const RELEASE_PR_HOLD_TEST_COMMAND: &str = "scripts/release-pr-hold-test.sh";
+
+/// The token every write to the release PR is made with: the release App's
+/// when one was minted, `GITHUB_TOKEN` otherwise. Both hold calls use the
+/// expression release-plz itself is given, so the PR has one writer.
+const RELEASE_PR_TOKEN: &str = "${{ steps.token.outputs.token || secrets.GITHUB_TOKEN }}";
+
 /// The command behind `build.yml`'s `tracked-ignored` job (#275): every file
 /// that is tracked *and* matched by an ignore rule. Empty on a healthy tree.
 /// See [`no_file_may_be_both_tracked_and_ignored`].
@@ -1356,6 +1372,120 @@ fn the_changed_paths_scripts_self_test_runs_in_ci() {
     let steps = steps(&job);
 
     step_with(&steps, CHANGED_PATHS_TEST_COMMAND, BUILD_WORKFLOW);
+}
+
+/// A step that calls `scripts/release-pr-hold.sh` has to be a bare call with
+/// the release PR's own token, or it is not the call the script's suite pins.
+fn assert_calls_the_hold_script(step: &str, command: &str) {
+    assert!(
+        step.lines()
+            .any(|line| line.trim() == format!("run: {command}")),
+        "the step is no longer a bare invocation of {command:?} on its own `run:` line",
+    );
+    assert!(
+        step.contains(&format!("GH_TOKEN: {RELEASE_PR_TOKEN}")),
+        "the step that runs {command:?} no longer writes with the release App's token first. \
+         A second writer on the release PR is a second sender for dobby, which reviews a pull \
+         request marked ready by anyone but the App that opened it",
+    );
+}
+
+/// The release PR is a draft whenever its content may be behind `main`
+/// (#441).
+///
+/// release-plz writes the release PR about six minutes after the push it
+/// computed it from, and that time cannot be shortened (#436). A release PR
+/// merged in between ships commits its changelog does not list (#411, #412,
+/// #426). `scripts/changelog-coverage-report.sh` finds that after the tag is
+/// cut; this is what prevents it. A draft cannot be merged, so three things
+/// have to stay true, and each fails silently if it stops:
+///
+/// - `release-pr-hold` converts the PR to a draft on every push to `main`,
+///   without waiting for another job first. Behind a `needs:` it would still
+///   run, minutes late, and close a window that had already been open.
+/// - `release-plz-pr` marks the PR ready after release-plz wrote it, and only
+///   then. Under an `if: always()` it would mark ready a PR that release-plz
+///   failed to rewrite.
+/// - release-plz opens a new release PR as a draft. Opened ready, it would be
+///   mergeable until the settle step ran, and that step does not run when
+///   the job is cancelled for a newer push.
+///
+/// What the script does with `main`'s head, and with a failing `gh`, is
+/// pinned by its own suite and not read here.
+#[test]
+fn the_release_pr_is_a_draft_until_release_plz_has_rewritten_it() {
+    let workflow = workflow(DELIVERY_WORKFLOW);
+
+    let hold = job(&workflow, "release-pr-hold", DELIVERY_WORKFLOW);
+    assert!(
+        field(&hold, "needs").is_none(),
+        "`release-pr-hold` now waits for another job, so the release PR stays mergeable for as \
+         long as that job runs after every push to main",
+    );
+    assert_eq!(
+        field(&hold, "if").as_deref(),
+        Some("github.ref == 'refs/heads/main'"),
+        "`release-pr-hold` no longer runs on exactly the pushes to main",
+    );
+    assert!(
+        hold.contains("pull-requests: write"),
+        "`release-pr-hold` no longer declares `pull-requests: write`, so its fallback token \
+         cannot convert the release PR",
+    );
+    let hold_steps = steps(&hold);
+    assert_calls_the_hold_script(
+        step_with(&hold_steps, RELEASE_PR_HOLD_COMMAND, DELIVERY_WORKFLOW),
+        RELEASE_PR_HOLD_COMMAND,
+    );
+
+    let release_pr = job(&workflow, "release-plz-pr", DELIVERY_WORKFLOW);
+    let release_pr_steps = steps(&release_pr);
+    let settle = step_with(
+        &release_pr_steps,
+        RELEASE_PR_SETTLE_COMMAND,
+        DELIVERY_WORKFLOW,
+    );
+    assert_calls_the_hold_script(settle, RELEASE_PR_SETTLE_COMMAND);
+    assert!(
+        !step_has_if(settle),
+        "the settle step carries an `if:`, so it can mark the release PR ready after a \
+         release-plz step that failed to rewrite it",
+    );
+    let position = |needle: &str| {
+        release_pr_steps
+            .iter()
+            .position(|step| step.contains(needle))
+            .unwrap_or_else(|| panic!("release-plz-pr has no step containing {needle:?}"))
+    };
+    assert!(
+        position("command: release-pr") < position(RELEASE_PR_SETTLE_COMMAND),
+        "release-plz-pr marks the release PR ready before release-plz has rewritten it",
+    );
+
+    let config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("release-plz.toml");
+    let config = fs::read_to_string(&config_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", config_path.display()));
+    assert!(
+        config.lines().any(|line| line.trim() == "pr_draft = true"),
+        "{} no longer sets `pr_draft = true`, so a new release PR is opened ready for review \
+         and is mergeable before anything has settled it",
+        config_path.display(),
+    );
+}
+
+/// The hold script's own regression suite, same reasoning as
+/// [`the_changed_paths_scripts_self_test_runs_in_ci`] just above. It is the
+/// only place the script's decisions are exercised before they are made on a
+/// real release PR: which pull requests count as one, that an unreadable
+/// `main` leaves a draft behind, and that a failed `gh` call is exit 2.
+#[test]
+fn the_release_pr_hold_scripts_self_test_runs_in_ci() {
+    let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
+    let steps = steps(&job);
+
+    step_with(&steps, RELEASE_PR_HOLD_TEST_COMMAND, BUILD_WORKFLOW);
 }
 
 /// #416, implemented: `test-wasm-browsers` gets an honest job-level timeout

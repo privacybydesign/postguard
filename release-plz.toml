@@ -12,6 +12,13 @@ git_tag_name = "{{ package }}-v{{ version }}"
 # exported surface to check for it regardless of this setting.
 semver_check = false
 
+# A release PR is opened as a draft and cannot be merged as one. The last step
+# of release-plz-pr (`scripts/release-pr-hold.sh settle`) marks it ready, and
+# only after release-plz wrote it from a `main` that did not move meanwhile
+# (#441). Opened ready, a new release PR would be mergeable in the seconds
+# before that step, and for a whole run if the job were cancelled there.
+pr_draft = true
+
 # pg-core: publish to crates.io
 [[package]]
 name = "pg-core"
