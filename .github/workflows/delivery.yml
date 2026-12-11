@@ -76,11 +76,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check each newly-cut tag's changelog coverage
+        id: check
+        continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           RELEASES: ${{ needs.release-plz-release.outputs.releases }}
-        run: scripts/changelog-coverage-report.sh
+        run: scripts/changelog-coverage-report.sh "$RUNNER_TEMP/findings.json"
+      - name: File each gap
+        uses: privacybydesign/github-workflows/actions/file-issues@v1
+        with:
+          findings: ${{ runner.temp }}/findings.json
+          label: changelog-coverage
+          checker-exit: ${{ steps.check.outputs.exit }}
+          close-cleared: false
 
   release-pr-hold:
     name: Hold the release PR
