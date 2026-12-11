@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1](https://github.com/privacybydesign/postguard/compare/pg-core-v0.9.0...pg-core-v0.9.1) - 2026-12-11
+
+### Other
+
+- file issues through the shared file-issues action ([#562](https://github.com/privacybydesign/postguard/pull/562))
+- correct the release-PR guard, strip workflow comments, add a comment ratchet ([#560](https://github.com/privacybydesign/postguard/pull/560))
+- keep the release PR a draft while release-plz rewrites it ([#558](https://github.com/privacybydesign/postguard/pull/558))
+
 ## [0.9.0](https://github.com/privacybydesign/postguard/compare/pg-core-v0.8.0...pg-core-v0.9.0) - 2026-12-09
 
 ### Other
