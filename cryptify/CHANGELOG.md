@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.54](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.53...cryptify-v0.1.54) - 2026-12-11
+
+### Other
+
+- updated the following local packages: pg-core
+
 ## [0.1.53](https://github.com/privacybydesign/postguard/compare/cryptify-v0.1.52...cryptify-v0.1.53) - 2026-12-09
 
 ### Other
