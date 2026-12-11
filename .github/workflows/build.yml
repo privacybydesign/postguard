@@ -120,6 +120,7 @@ jobs:
   test-wasm-browsers:
     name: Run wasm tests in browsers
     strategy:
+      fail-fast: false
       matrix:
         include:
           - browser: chrome

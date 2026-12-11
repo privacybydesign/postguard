@@ -1534,6 +1534,8 @@ fn the_release_pr_hold_scripts_self_test_runs_in_ci() {
 /// - The test step has its own timeout, below the job's. A job that hits its
 ///   timeout is cancelled and runs no further step, so a wedged browser, the
 ///   failure #416 was about, would file nothing.
+/// - `fail-fast: false`, or one failing leg cancels the others before they
+///   file or close anything.
 #[test]
 fn the_wasm_browser_legs_file_what_fails() {
     let job = job(
@@ -1547,6 +1549,12 @@ fn the_wasm_browser_legs_file_what_fails() {
         "test-wasm-browsers-${{ matrix.browser }}",
         true,
         BUILD_WORKFLOW,
+    );
+
+    assert!(
+        job.lines().any(|line| line.trim() == "fail-fast: false"),
+        "test-wasm-browsers' matrix no longer sets `fail-fast: false`, so one failing leg \
+         cancels the others before they file or close anything",
     );
 
     let steps = steps(&job);
