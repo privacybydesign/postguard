@@ -120,6 +120,7 @@ jobs:
   test-wasm-browsers:
     name: Run wasm tests in browsers
     strategy:
+      fail-fast: false
       matrix:
         include:
           - browser: chrome
@@ -130,6 +131,9 @@ jobs:
             os: macos-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: write
     env:
       WASM_BINDGEN_TEST_TIMEOUT: 70
     steps:
@@ -141,7 +145,28 @@ jobs:
       - if: ${{ matrix.browser == 'firefox' }}
         run: sudo apt update && sudo apt install firefox
       - name: Run wasm-pack browser tests
+        id: test
+        continue-on-error: true
+        timeout-minutes: 6
         run: wasm-pack test --release --headless --${{ matrix.browser }} ./pg-wasm
+      - name: Turn the test outcome into findings
+        id: check
+        continue-on-error: true
+        env:
+          OUTCOME: ${{ steps.test.outcome }}
+          KEY: test-wasm-browsers/${{ matrix.browser }}
+          TITLE: wasm tests fail in ${{ matrix.browser }} on main
+          BODY: |
+            The `${{ matrix.browser }}` leg of `Run wasm tests in browsers` failed or timed out on `main`.
+
+            Runs on `main`: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/build.yml?query=branch%3Amain
+        run: scripts/outcome-findings.sh "$RUNNER_TEMP/findings.json"
+      - name: File the result
+        uses: privacybydesign/github-workflows/actions/file-issues@v1
+        with:
+          findings: ${{ runner.temp }}/findings.json
+          label: test-wasm-browsers-${{ matrix.browser }}
+          checker-exit: ${{ steps.check.outputs.exit }}
 
   wire-compat-rust:
     name: Wire compat (published pg-core)
@@ -395,11 +420,20 @@ jobs:
           persist-credentials: false
 
       - name: Compare the live ruleset against the guard's constant
+        id: check
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: scripts/ruleset-drift-report.sh
+        run: scripts/ruleset-drift-report.sh "$RUNNER_TEMP/findings.json"
+
+      - name: File the drift
+        uses: privacybydesign/github-workflows/actions/file-issues@v1
+        with:
+          findings: ${{ runner.temp }}/findings.json
+          label: ruleset-drift
+          checker-exit: ${{ steps.check.outputs.exit }}
 
       - name: Exit codes still mean what the gate reports
         shell: bash
@@ -444,3 +478,7 @@ jobs:
       - name: Test the comment ratchet
         shell: bash
         run: scripts/comment-ratchet-test.sh
+
+      - name: Test the step-outcome findings
+        shell: bash
+        run: scripts/outcome-findings-test.sh

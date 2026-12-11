@@ -112,33 +112,23 @@ const SEMVER_FILTER: [&str; 7] = [
 const SEAL_COMMAND: &str =
     "cargo run --locked -p pg-core --features stream,test --example seal-samples";
 
-/// The reporter script `delivery.yml`'s `changelog-coverage` job must call, as
-/// one bare command (#429). The job used to run the reporting loop -- reading
-/// existing issue titles, iterating tags, filing issues -- inline in YAML, and
-/// a `run:` block with no `shell:` key executes as `bash -e {0}`:
-/// `code=$(scripts/changelog-coverage.sh ...); code=$?` is a plain assignment
-/// whose exit status is the substitution's, so a non-zero exit there aborted
-/// the step before `code=$?` was ever reached. That is why #412's first real
-/// finding (`pg-core-v0.6.6` omitting #421) filed no issue. Pinned so a rename
-/// of the script disarms the job -- an empty step that still runs and still
-/// reports green -- rather than failing it, same reasoning as #412.
+/// The checker `delivery.yml`'s `changelog-coverage` job runs (#412, #429).
+/// It writes findings for the file-issues action and files nothing itself.
 const CHANGELOG_COVERAGE_REPORT_COMMAND: &str = "scripts/changelog-coverage-report.sh";
 
-/// What a reporting loop would look like if it moved back into a workflow's
-/// YAML instead of staying inside its extracted script: the `gh issue create`
-/// call and the `existing_titles` read that used to sit above it in
-/// `delivery.yml`'s `changelog-coverage` job, before #429 moved them into
-/// `scripts/changelog-coverage-report.sh`. Either one back in a step means the
-/// hazard the extraction exists to remove -- a fallible read or write inside a
-/// `run:` block nothing correctly branches on -- is back too, whatever the
-/// reporter script itself still does.
-///
-/// Guards two jobs now, not one: `changelog-coverage` in `delivery.yml`
-/// (#429) and `ruleset-drift` in `build.yml` (#422), the same extracted-script
-/// shape applied a second time. One list rather than a second copy under a
-/// second name, because the two markers are the same hazard pointed at a
-/// second job.
+/// Filing written into a step's YAML instead of left to the action.
 const REPORTING_LOOP_MARKERS: [&str; 2] = ["gh issue create", "existing_titles"];
+
+/// The shared filer every job here files issues with (#460, #463).
+const FILE_ISSUES_USES: &str = "uses: privacybydesign/github-workflows/actions/file-issues@v1";
+
+/// Where each check step writes its findings, and where its filer reads them.
+const FINDINGS_ARGUMENT: &str = "\"$RUNNER_TEMP/findings.json\"";
+const FINDINGS_INPUT: &str = "findings: ${{ runner.temp }}/findings.json";
+
+/// Turns `test-wasm-browsers`' test outcome into findings (#463).
+const OUTCOME_FINDINGS_COMMAND: &str = "scripts/outcome-findings.sh";
+const OUTCOME_FINDINGS_TEST_COMMAND: &str = "scripts/outcome-findings-test.sh";
 
 /// The line `publish-wasm`'s `Set version and publish` step must run (#419).
 /// `pg-wasm/CHANGELOG.md` is a pointer document whose entire premise is that
@@ -156,27 +146,13 @@ const WASM_PUBLISH_VERSION_COMMAND: &str =
 /// [`the_changelog_coverage_checkers_self_test_runs_in_ci`].
 const CHANGELOG_COVERAGE_TEST_COMMAND: &str = "scripts/changelog-coverage-test.sh";
 
-/// The reporter script's own regression suite (#429), same reasoning as
-/// [`CHANGELOG_COVERAGE_TEST_COMMAND`] one level up: a reporter nobody runs in
-/// CI is indistinguishable from one that always exits 0. `build.yml`'s
-/// `ruleset-drift` job must also run this -- see
-/// [`the_changelog_coverage_reporters_self_test_runs_in_ci`].
+/// The reporters' own regression suites (#422, #429).
 const CHANGELOG_COVERAGE_REPORT_TEST_COMMAND: &str = "scripts/changelog-coverage-report-test.sh";
 
-/// The reporter script `build.yml`'s `ruleset-drift` job must call in place of
-/// `scripts/ruleset-drift.sh` directly (#422). Same shape as
-/// [`CHANGELOG_COVERAGE_REPORT_COMMAND`] and the same reason: the job used to
-/// run the checker bare, reddening on drift and filing nothing, and in this
-/// fleet a red job has gone unread for 15 days without anyone noticing -- a
-/// red is not a signal by itself here. Pinned so a rename of the reporter
-/// disarms the filing half silently: the checker keeps running through
-/// `scripts/ruleset-drift-test.sh`, so a job that lost this step would still
-/// look wired.
+/// The checker `build.yml`'s `ruleset-drift` job runs (#422). Like
+/// [`CHANGELOG_COVERAGE_REPORT_COMMAND`], it writes findings and files nothing.
 const RULESET_DRIFT_REPORT_COMMAND: &str = "scripts/ruleset-drift-report.sh";
 
-/// The reporter's own regression suite (#422), same reasoning as
-/// [`CHANGELOG_COVERAGE_REPORT_TEST_COMMAND`] one level up: a reporter nobody
-/// runs in CI is indistinguishable from one that always exits 0.
 const RULESET_DRIFT_REPORT_TEST_COMMAND: &str = "scripts/ruleset-drift-report-test.sh";
 
 /// A marker unique to the `node -e` heredoc `Assemble package` used to write
@@ -857,29 +833,90 @@ fn every_job_this_test_reads_is_still_found() {
     );
 }
 
-/// The delivery workflow's coverage half (#412, #429): a released tag's
-/// changelog entry has twice fallen silently short of the commits the tag
-/// actually contains (cryptify-v0.1.36, pg-core-v0.6.5), and nothing caught
-/// either time -- every check stayed green because nothing compared a tag's
-/// contents against its own entry. This is the same instrument the tests
-/// above point at `build.yml`, pointed at `delivery.yml` instead: read the job
-/// back and assert what it runs, rather than trust that a posted patch was
-/// applied.
+/// A job that files what its check finds, the one way this repository does it
+/// (#463): the check step writes findings and its exit code and does not fail
+/// the job itself (`continue-on-error`); the file-issues action right after it
+/// files them, and exits with that code, so a finding still fails the job.
 ///
-/// #429 moved the reporting loop that used to live in this step's YAML into
-/// scripts/changelog-coverage-report.sh -- see
-/// [`CHANGELOG_COVERAGE_REPORT_COMMAND`] for why. So this now asserts two
-/// things: that the step is the bare reporter invocation, and that the loop
-/// has not crept back into the YAML alongside it. A step that both calls the
-/// reporter *and* still contains `gh issue create` or `existing_titles` has
-/// the hazard back, whatever the reporter script itself does.
-///
-/// This assertion is RED on this branch, and that is correct. The
-/// `dobby-coder` App has no `workflows: write`, so the `changelog-coverage`
-/// job it looks for is posted as a patch for a maintainer to apply, not pushed
-/// here. A workflow patch that is posted and never applied has already merged
-/// silently twice on this repo (#272, #324) -- do not weaken, `#[ignore]`, or
-/// delete this assertion to make CI green before that patch lands.
+/// What goes wrong without each part: without `issues: write` the filer's
+/// first call is a 403; without `id: check` the filer reads an empty
+/// `checker-exit` and exits 2; with an `if:` on the filer there are runs in
+/// which nothing is filed and nothing is closed; and `close-cleared: false`
+/// where it does not belong means an issue stays open after its cause is gone.
+fn assert_files_with_the_action(
+    job: &str,
+    check_command: &str,
+    label: &str,
+    close_cleared: bool,
+    file: &str,
+) {
+    assert!(
+        job.contains("issues: write"),
+        "a job that files with the action no longer declares `issues: write`, so the \
+         action's first call to GitHub fails",
+    );
+
+    let steps = steps(job);
+    let at = |needle: &str| {
+        steps
+            .iter()
+            .position(|step| step.contains(needle))
+            .unwrap_or_else(|| panic!("no step containing {needle:?} in {file}"))
+    };
+
+    let check = step_with(&steps, check_command, file);
+    assert!(
+        check
+            .lines()
+            .any(|line| line.trim() == format!("run: {check_command} {FINDINGS_ARGUMENT}")),
+        "the check step no longer runs `{check_command} {FINDINGS_ARGUMENT}` on its own \
+         `run:` line",
+    );
+    for needle in ["id: check", "continue-on-error: true"] {
+        assert!(
+            check.contains(needle),
+            "the step that runs {check_command:?} lost `{needle}`",
+        );
+    }
+    for marker in REPORTING_LOOP_MARKERS {
+        assert!(
+            !check.contains(marker),
+            "the step that runs {check_command:?} contains {marker:?}: filing is back in \
+             the YAML instead of in the action",
+        );
+    }
+
+    let filer = step_with(&steps, FILE_ISSUES_USES, file);
+    for needle in [
+        FINDINGS_INPUT.to_owned(),
+        format!("label: {label}"),
+        "checker-exit: ${{ steps.check.outputs.exit }}".to_owned(),
+    ] {
+        assert!(
+            filer.contains(&needle),
+            "the filer after {check_command:?} no longer has `{needle}`",
+        );
+    }
+    assert!(
+        !step_has_if(filer),
+        "the filer after {check_command:?} carries an `if:`, so there are runs in which \
+         nothing is filed or closed",
+    );
+    assert_eq!(
+        filer.contains("close-cleared: false"),
+        !close_cleared,
+        "the filer after {check_command:?} should {} close issues whose finding is gone",
+        if close_cleared { "" } else { "not" },
+    );
+    assert!(
+        at(check_command) < at(FILE_ISSUES_USES),
+        "the filer after {check_command:?} runs before the check it files",
+    );
+}
+
+/// A released tag whose changelog entry misses commits it contains gets an
+/// issue (#412, #429, #463). `close-cleared: false`, because the check only
+/// sees the tags it just cut: a clean run says nothing about an older tag.
 #[test]
 fn the_delivery_workflow_still_checks_changelog_coverage() {
     let job = job(
@@ -887,39 +924,21 @@ fn the_delivery_workflow_still_checks_changelog_coverage() {
         "changelog-coverage",
         DELIVERY_WORKFLOW,
     );
-    let steps = steps(&job);
-
-    let check = step_with(&steps, CHANGELOG_COVERAGE_REPORT_COMMAND, DELIVERY_WORKFLOW);
-
-    for marker in REPORTING_LOOP_MARKERS {
-        assert!(
-            !check.contains(marker),
-            "the `changelog-coverage` step contains {marker:?} -- the reporting loop is back \
-             in the YAML instead of staying inside scripts/changelog-coverage-report.sh, which \
-             is the defect #429 exists to remove",
-        );
-    }
+    assert_files_with_the_action(
+        &job,
+        CHANGELOG_COVERAGE_REPORT_COMMAND,
+        "changelog-coverage",
+        false,
+        DELIVERY_WORKFLOW,
+    );
 }
 
-/// The shape underneath #429, generalized (decision 2): a `run:` block with no
-/// `shell:` key executes as `bash -e {0}`, so `x=$(cmd); code=$?` aborts the
-/// step at `cmd`'s non-zero exit, before `code=$?` is ever reached -- the
-/// exact defect that made #412's first finding (`pg-core-v0.6.6` omitting
-/// #421) file no issue. `delivery.yml:118`'s `code=$?` was the sole
-/// occurrence of this shape anywhere in `.github/workflows/` before #429
-/// moved the reporting loop it belonged to into a script. This is what stops
-/// the shape growing back, in that job or any other, in either workflow.
+/// A `run:` block with no `shell:` key executes as `bash -e {0}`, so
+/// `x=$(cmd); code=$?` aborts the step at `cmd`'s non-zero exit, before
+/// `code=$?` is reached (#429). A check step therefore writes its own exit
+/// code to `$GITHUB_OUTPUT`, inside its script.
 ///
-/// This does **not** catch `delivery.yml:111`'s shape --
-/// `existing_titles=$(gh issue list ...)`, a bare assignment from a fallible
-/// command that nothing ever branches on at all. That is a different failure
-/// than capturing `$?` and losing the branch to `-e`: there is no `$?`
-/// capture to grep for, only a command substitution nothing reads the status
-/// of. #429 moved that read into scripts/changelog-coverage-report.sh, where
-/// it is branched on explicitly (see [`CHANGELOG_COVERAGE_REPORT_COMMAND`]);
-/// nothing in this suite catches the bare-fallible-assignment shape anywhere
-/// else in the tree, and a future reader should know that is this gate's edge
-/// rather than assume it covers the class.
+/// It does not catch a bare `x=$(cmd)` that nothing branches on.
 #[test]
 fn no_workflow_step_captures_dollar_question_mark() {
     for file in [BUILD_WORKFLOW, DELIVERY_WORKFLOW] {
@@ -1194,22 +1213,8 @@ fn the_changelog_coverage_checkers_self_test_runs_in_ci() {
     );
 }
 
-/// The reporter's own regression suite (#429), same reasoning as
-/// [`the_changelog_coverage_checkers_self_test_runs_in_ci`] just above: a
-/// reporter nobody runs in CI is indistinguishable from one that always
-/// exits 0. Hosted in the same `ruleset-drift` job, the established home for
-/// an offline script self-test, and it depends on that job's
-/// `fetch-depth: 0` for the same reason its sibling does:
-/// scripts/changelog-coverage-report-test.sh stubs only `gh` and drives the
-/// real scripts/changelog-coverage.sh over real tags in this repo's history,
-/// so a shallow checkout makes every one of those fixtures report exit 2
-/// instead of exercising the case.
-///
-/// This assertion is RED on this branch, same reason and same fix path as
-/// [`the_delivery_workflow_still_checks_changelog_coverage`]: the
-/// `dobby-coder` App cannot push `.github/workflows/*.yml`, so the `build.yml`
-/// patch that adds this step is posted for a maintainer to apply, not pushed
-/// here.
+/// The changelog reporter's suite drives the real checker over real tags, so
+/// it needs the full history this job's checkout fetches.
 #[test]
 fn the_changelog_coverage_reporters_self_test_runs_in_ci() {
     let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
@@ -1232,88 +1237,30 @@ fn the_changelog_coverage_reporters_self_test_runs_in_ci() {
     );
 }
 
-/// The filing half of the registry gate (#422): until this lands, `build.yml`'s
-/// `ruleset-drift` job reddens on drift and files nothing, and in this fleet a
-/// red job has gone unread for 15 days without anyone noticing -- a red is
-/// not a signal by itself here, so the filing step is the load-bearing part
-/// of this gate, not a nicety.
-///
-/// This is the only thing that would notice a partially-applied patch, or
-/// `issues: write` dropped later while tidying permissions -- either turns
-/// `gh issue create` into a 403 at the exact moment the gate finally has
-/// something to say, and the job would otherwise look identical to a working
-/// one: the reporter step still runs, still calls the same script, and still
-/// reports the same result on every push and pull request that finds no
-/// drift.
-///
-/// Does **not** assert the push-to-`main` guard: under this shape that guard
-/// lives inside `scripts/ruleset-drift-report.sh`, not in the YAML at all, by
-/// design (see that script's header comment) -- cases 4 through 6 of
-/// `scripts/ruleset-drift-report-test.sh` are what pin it. Its absence from
-/// this test is not the oversight the original ticket's section 1 would have
-/// made it; asserting it here too would just be reading the same absence
-/// twice.
-///
-/// This assertion is RED on this branch, and that is correct. The
-/// `dobby-coder` App has no `workflows: write`, so the `build.yml` patch this
-/// looks for is posted for a maintainer to apply, not pushed here -- do not
-/// weaken, `#[ignore]`, or delete this assertion to make CI green before that
-/// patch lands.
+/// Drift in `main`'s required rules gets an issue, and the issue closes when
+/// the drift is gone (#422, #463). The check step keeps `GH_TOKEN`: the
+/// checker reads the ruleset through `gh`.
 #[test]
 fn the_ruleset_drift_gate_files_what_it_finds() {
     let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
+    assert_files_with_the_action(
+        &job,
+        RULESET_DRIFT_REPORT_COMMAND,
+        "ruleset-drift",
+        true,
+        BUILD_WORKFLOW,
+    );
+
     let steps = steps(&job);
-
+    let check = step_with(&steps, RULESET_DRIFT_REPORT_COMMAND, BUILD_WORKFLOW);
     assert!(
-        job.contains("issues: write"),
-        "the `ruleset-drift` job no longer declares `issues: write`, so its reporter's \
-         `gh issue create` would 403 at the exact moment the gate has something to say",
-    );
-
-    let report = step_with(&steps, RULESET_DRIFT_REPORT_COMMAND, BUILD_WORKFLOW);
-    assert!(
-        report
-            .lines()
-            .any(|line| line.trim() == format!("run: {RULESET_DRIFT_REPORT_COMMAND}")),
-        "the `ruleset-drift` job's reporter step is no longer a bare invocation of \
-         {RULESET_DRIFT_REPORT_COMMAND:?} on its own `run:` line",
-    );
-
-    for marker in REPORTING_LOOP_MARKERS {
-        assert!(
-            !report.contains(marker),
-            "the reporter step contains {marker:?} -- the filing loop has crept back into the \
-             YAML instead of staying inside {RULESET_DRIFT_REPORT_COMMAND}, the defect this \
-             gate exists to remove",
-        );
-    }
-
-    assert!(
-        report.contains("GH_TOKEN"),
-        "the reporter step no longer passes `GH_TOKEN`, so both its dedupe read and any \
-         `gh issue create` it attempts would run unauthenticated against the runner's shared \
-         60/hour budget",
+        check.contains("GH_TOKEN"),
+        "the ruleset check no longer passes `GH_TOKEN`, so it reads the ruleset \
+         unauthenticated",
     );
 }
 
-/// The reporter's own regression suite (#422), same reasoning as
-/// [`the_changelog_coverage_reporters_self_test_runs_in_ci`] just above: a
-/// reporter nobody runs in CI is indistinguishable from one that always exits
-/// 0. Hosted in the same `ruleset-drift` job, the established home for an
-/// offline script self-test, not a new one.
-///
-/// Needs no `fetch-depth: 0` clause of its own, unlike its changelog-coverage
-/// sibling above: `scripts/ruleset-drift-report-test.sh` stubs both `gh` and
-/// the checker it drives (through `RULESET_DRIFT_CHECKER`), and builds every
-/// fixture it needs in a temp directory rather than reading this repo's own
-/// tag history. The omission is deliberate, not a copy-paste slip against the
-/// changelog reporter's version.
-///
-/// This assertion is RED on this branch, same reason and same fix path as
-/// [`the_delivery_workflow_still_checks_changelog_coverage`]: the
-/// `dobby-coder` App cannot push `.github/workflows/*.yml`, so the `build.yml`
-/// patch that adds this step is posted for a maintainer to apply, not pushed
-/// here.
+/// The ruleset reporter's suite uses a stub checker, so it needs no history.
 #[test]
 fn the_ruleset_drift_reporters_self_test_runs_in_ci() {
     let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
@@ -1579,6 +1526,79 @@ fn the_release_pr_hold_scripts_self_test_runs_in_ci() {
 /// [`the_wasm_assemble_step_copies_the_committed_manifest_and_readme`]: the
 /// workflow patch is posted on the issue for a maintainer to apply, not
 /// pushed here.
+/// Each browser leg of `test-wasm-browsers` files its own failure (#463).
+///
+/// - A label per leg: the action closes every issue under its label whose key
+///   is not in this run's findings, and a leg only knows about itself, so a
+///   shared label would let a green chrome close firefox's issue.
+/// - The test step has its own timeout, below the job's. A job that hits its
+///   timeout is cancelled and runs no further step, so a wedged browser, the
+///   failure #416 was about, would file nothing.
+/// - `fail-fast: false`, or one failing leg cancels the others before they
+///   file or close anything.
+#[test]
+fn the_wasm_browser_legs_file_what_fails() {
+    let job = job(
+        &workflow(BUILD_WORKFLOW),
+        "test-wasm-browsers",
+        BUILD_WORKFLOW,
+    );
+    assert_files_with_the_action(
+        &job,
+        OUTCOME_FINDINGS_COMMAND,
+        "test-wasm-browsers-${{ matrix.browser }}",
+        true,
+        BUILD_WORKFLOW,
+    );
+
+    assert!(
+        job.lines().any(|line| line.trim() == "fail-fast: false"),
+        "test-wasm-browsers' matrix no longer sets `fail-fast: false`, so one failing leg \
+         cancels the others before they file or close anything",
+    );
+
+    let steps = steps(&job);
+    let check = step_with(&steps, OUTCOME_FINDINGS_COMMAND, BUILD_WORKFLOW);
+    for needle in [
+        "OUTCOME: ${{ steps.test.outcome }}",
+        "KEY: test-wasm-browsers/${{ matrix.browser }}",
+    ] {
+        assert!(
+            check.contains(needle),
+            "the step that turns the test outcome into findings lost `{needle}`",
+        );
+    }
+
+    let test = step_with(&steps, "wasm-pack test", BUILD_WORKFLOW);
+    for needle in ["id: test", "continue-on-error: true"] {
+        assert!(
+            test.contains(needle),
+            "the wasm-pack test step lost `{needle}`, so a failing leg is not turned into \
+             a finding",
+        );
+    }
+    let minutes = |text: &str| -> u32 {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix("timeout-minutes:"))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no `timeout-minutes:` to read in:\n{text}"))
+    };
+    let job_minutes = field(&job, "timeout-minutes")
+        .and_then(|value| value.parse::<u32>().ok())
+        .expect("test-wasm-browsers has no job-level `timeout-minutes`");
+    assert!(
+        minutes(test) < job_minutes,
+        "the wasm-pack test step's timeout is not below the job's, so a wedged browser \
+         cancels the job before anything is filed",
+    );
+}
+
+#[test]
+fn the_outcome_findings_scripts_self_test_runs_in_ci() {
+    let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
+    step_with(&steps(&job), OUTCOME_FINDINGS_TEST_COMMAND, BUILD_WORKFLOW);
+}
+
 #[test]
 fn the_wasm_browser_job_has_an_honest_timeout_and_no_retry_wrapper() {
     let job = job(
