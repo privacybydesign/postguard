@@ -4,12 +4,14 @@
 # (#441).
 #
 # release-plz computes the release PR from `main` as it was when the
-# `release-plz-pr` job started, and writes it about six minutes later; #436
-# measured that run and found it cannot be shortened. A release PR merged in
-# between ships the commits that landed since without their changelog entries
-# (#411, #412, #426). A draft cannot be merged by anyone, so the release PR is
-# a draft from the moment `main` moves until a run that saw `main` stand still
-# has rewritten it.
+# `release-plz-pr` job started, and that job starts only after the release job
+# of the same run. A release PR merged before it has been rewritten ships the
+# commits that landed since without their changelog entries (#411, #412,
+# #426). The gap is well under a minute now (it was about six when #436
+# measured it), which is still long enough for whoever merges a change and
+# then the release PR straight after it. A draft cannot be merged by anyone,
+# so the release PR is a draft from the moment `main` moves until a run that
+# saw `main` stand still has rewritten it.
 #
 # Usage:
 #   scripts/release-pr-hold.sh hold     # as soon as a run on main starts

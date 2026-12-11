@@ -62,6 +62,7 @@ use std::path::PathBuf;
 /// instead of a copy of it.
 const BUILD_WORKFLOW: &str = "build.yml";
 const DELIVERY_WORKFLOW: &str = "delivery.yml";
+const STATUS_CHECKS_WORKFLOW: &str = "status-checks.yml";
 
 /// The context string the `main: required checks` ruleset pins (#299). It is
 /// the `name:` of the aggregator job, and the ruleset is the only thing on this
@@ -230,6 +231,12 @@ const RELEASE_PR_SETTLE_COMMAND: &str = "scripts/release-pr-hold.sh settle";
 /// The hold script's own regression suite. `build.yml`'s `ruleset-drift` job
 /// must run it -- see [`the_release_pr_hold_scripts_self_test_runs_in_ci`].
 const RELEASE_PR_HOLD_TEST_COMMAND: &str = "scripts/release-pr-hold-test.sh";
+
+/// The ratchet on comment lines, see [`comment_lines_may_only_go_down`].
+const COMMENT_RATCHET_COMMAND: &str = "scripts/comment-ratchet.sh ratchet HEAD^1";
+
+/// Its own suite, see [`the_comment_ratchets_self_test_runs_in_ci`].
+const COMMENT_RATCHET_TEST_COMMAND: &str = "scripts/comment-ratchet-test.sh";
 
 /// The token every write to the release PR is made with: the release App's
 /// when one was minted, `GITHUB_TOKEN` otherwise. Both hold calls use the
@@ -1393,12 +1400,14 @@ fn assert_calls_the_hold_script(step: &str, command: &str) {
 /// The release PR is a draft whenever its content may be behind `main`
 /// (#441).
 ///
-/// release-plz writes the release PR about six minutes after the push it
-/// computed it from, and that time cannot be shortened (#436). A release PR
-/// merged in between ships commits its changelog does not list (#411, #412,
-/// #426). `scripts/changelog-coverage-report.sh` finds that after the tag is
-/// cut; this is what prevents it. A draft cannot be merged, so three things
-/// have to stay true, and each fails silently if it stops:
+/// release-plz rewrites the release PR some time after the push it computed
+/// it from: about six minutes when #436 measured it, well under one since
+/// 2026-09-10. A release PR merged in between ships commits its changelog
+/// does not list (#411, #412, #426), and merging a change and then the
+/// release PR straight after it is all that takes.
+/// `scripts/changelog-coverage-report.sh` finds that after the tag is cut;
+/// this is what prevents it. A draft cannot be merged, so three things have
+/// to stay true, and each fails silently if it stops:
 ///
 /// - `release-pr-hold` converts the PR to a draft on every push to `main`,
 ///   without waiting for another job first. Behind a `needs:` it would still
@@ -1408,7 +1417,7 @@ fn assert_calls_the_hold_script(step: &str, command: &str) {
 ///   failed to rewrite.
 /// - release-plz opens a new release PR as a draft. Opened ready, it would be
 ///   mergeable until the settle step ran, and that step does not run when
-///   the job is cancelled for a newer push.
+///   the job stops before it.
 ///
 /// What the script does with `main`'s head, and with a failing `gh`, is
 /// pinned by its own suite and not read here.
@@ -1473,6 +1482,68 @@ fn the_release_pr_is_a_draft_until_release_plz_has_rewritten_it() {
          and is mergeable before anything has settled it",
         config_path.display(),
     );
+}
+
+/// Comment lines may only go down, in the repository and in the workflows
+/// (`scripts/comment-ratchet.sh`). Three things make that hold:
+///
+/// - it compares with `HEAD^1`, so there is no number in the tree to raise;
+/// - the checkout fetches two commits, or `HEAD^1` is not there;
+/// - `Status checks passed` needs the job, and the ruleset requires that
+///   context of an admin merge too.
+#[test]
+fn comment_lines_may_only_go_down() {
+    let workflow = workflow(STATUS_CHECKS_WORKFLOW);
+
+    let ratchet = job(&workflow, "comment-ratchet", STATUS_CHECKS_WORKFLOW);
+    assert!(
+        field(&ratchet, "if").is_none(),
+        "the `comment-ratchet` job carries an `if:`, and a skipped job passes \
+         `Status checks passed` exactly as a green one does",
+    );
+    let steps = steps(&ratchet);
+    let checkout = step_with(&steps, "actions/checkout@", STATUS_CHECKS_WORKFLOW);
+    assert!(
+        checkout.contains("fetch-depth: 2"),
+        "the `comment-ratchet` job no longer fetches two commits, so `HEAD^1` is not there \
+         to compare with",
+    );
+    let compare = step_with(&steps, COMMENT_RATCHET_COMMAND, STATUS_CHECKS_WORKFLOW);
+    assert!(
+        compare
+            .lines()
+            .any(|line| line.trim() == format!("run: {COMMENT_RATCHET_COMMAND}")),
+        "the ratchet step is no longer a bare invocation of {COMMENT_RATCHET_COMMAND:?}",
+    );
+    assert!(
+        !step_has_if(compare),
+        "the ratchet step carries an `if:`, so there are runs in which nothing is compared",
+    );
+
+    let passed = job(&workflow, "passed", STATUS_CHECKS_WORKFLOW);
+    assert_eq!(
+        field(&passed, "name").as_deref(),
+        Some("Status checks passed"),
+        "the job that needs the ratchet no longer reports the context the ruleset requires",
+    );
+    let needs = field(&passed, "needs").unwrap_or_default();
+    assert!(
+        needs
+            .trim_matches(|c| c == '[' || c == ']')
+            .split(',')
+            .any(|job| job.trim() == "comment-ratchet"),
+        "`Status checks passed` no longer needs `comment-ratchet` (needs: {needs}), so a \
+         pull request that adds comments can be merged",
+    );
+}
+
+/// What counts as a comment is decided in that suite and nowhere else.
+#[test]
+fn the_comment_ratchets_self_test_runs_in_ci() {
+    let job = job(&workflow(BUILD_WORKFLOW), "ruleset-drift", BUILD_WORKFLOW);
+    let steps = steps(&job);
+
+    step_with(&steps, COMMENT_RATCHET_TEST_COMMAND, BUILD_WORKFLOW);
 }
 
 /// The hold script's own regression suite, same reasoning as

@@ -1,11 +1,3 @@
-# The check the privacybydesign organization requires on every pull request.
-#
-# The organization's ruleset names one context, `Status checks passed`, and
-# this workflow produces it from the checks every repository there shares. The
-# gates that are this repository's own stay where they are: `Wire compat` in
-# build.yml is required by this repository's ruleset, and the path-filtered and
-# matrix jobs around it are not the kind of thing a single always-on context
-# can wait for.
 name: Status checks
 
 on:
@@ -17,8 +9,6 @@ on:
 
 permissions: {}
 
-# A new push to a PR cancels the PR's previous run. Other events get a
-# group of their own (run_id), so they never wait for or cancel each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -35,12 +25,24 @@ jobs:
     permissions:
       contents: read
 
-  # Single required check for the organization ruleset: job names inside this
-  # workflow can change without touching the ruleset.
+  comment-ratchet:
+    name: Comment ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: No more comments than the commit before
+        run: scripts/comment-ratchet.sh ratchet HEAD^1
+
   passed:
     name: Status checks passed
     if: always()
-    needs: [dependency-review, workflow-lint]
+    needs: [dependency-review, workflow-lint, comment-ratchet]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

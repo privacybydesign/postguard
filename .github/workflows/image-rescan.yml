@@ -1,11 +1,8 @@
-# Weekly re-scan of the PUBLISHED images (all platforms) for new CVEs. The
-# scans in delivery.yml run when an image is built, so a CVE published after
-# that is seen here or not at all.
 name: Image rescan
 
 on:
   schedule:
-    - cron: "23 6 * * 1" # Mondays
+    - cron: "23 6 * * 1"
   workflow_dispatch:
 
 permissions: {}
